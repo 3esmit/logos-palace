@@ -127,7 +127,7 @@ test("canvas clicks map to bounded Palace protocol coordinates", () => {
     x: 0,
     y: 0,
   });
-  assert.deepEqual(canvasPixelsToProtocol(900, 634, 1000, 800), {
+  assert.deepEqual(canvasPixelsToProtocol(900, 688, 1000, 800), {
     x: 10000,
     y: 10000,
   });
@@ -211,6 +211,9 @@ test("room chrome exposes synchronization and Storage degradation", () => {
 test("creator onboarding retries only sequencer visibility races", () => {
   assert.match(backendCpp, /bool isRetryableDurableActionReceipt/);
   assert.match(backendCpp, /rejected=lez-stable-account-read;reason=/);
+  const stableRead = backendCpp.split("if (receipt.startsWith(stablePrefix))")[1]
+    .split("if (receipt.startsWith(observationPrefix))")[0];
+  assert.match(stableRead, /reason == QStringLiteral\("unstable-height"\)/);
   assert.match(backendCpp, /rejected=lez-observation;reason=/);
   assert.match(backendCpp, /transaction-not-materialized/);
   assert.match(backendCpp, /const auto retryOrFail =/);
@@ -448,7 +451,10 @@ test("Main.qml maps canvas clicks below actors and exposes fixed rooms", () => {
 
   assert.match(mainQml, /property bool roomListOpen:\s*false/);
   assert.match(mainQml, /property bool userListOpen:\s*false/);
-  assert.match(mainQml, /readonly property int roomCanvasBottomInset:\s*166/);
+  assert.match(roomQml, /fillMode: Image\.PreserveAspectFit/);
+  assert.match(roomQml, /roomBackground\.paintedWidth/);
+  assert.match(roomQml, /roomBackground\.paintedHeight/);
+  assert.match(mainQml, /roomCanvasBottomInset: Math\.min\(112, roomView\.canvasHeight \* 0\.3\)/);
   assert.match(
     mainQml,
     /roomCanvasVerticalInset:\s*\n\s*roomCanvasTopInset \+ roomCanvasBottomInset/,
@@ -554,7 +560,7 @@ test("asset authoring capability stays sourced from Core owner status", () => {
   );
   assert.match(
     roomToolbarQml,
-    /ToolTip\.text:\s*toolbar\.app\.assetAuthoringReadOnlyMessage\(\)/,
+    /hint: toolbar\.app\.canManageAssets[^\n]*\n\s*: toolbar\.app\.assetAuthoringReadOnlyMessage\(\)/,
   );
   assert.match(
     assetAuthoringPanelQml,
@@ -707,11 +713,13 @@ test("LEZ moderation controls reflect Core materialized capability only", () => 
   assert.match(banUserBlock, /visible:\s*utility\.app\.canBanUser/);
   assert.match(banUserBlock, /enabled:\s*utility\.app\.canBanUser/);
   const footerBlock = roomUtilityQml.slice(footerOffset, delegateOffset);
-  assert.match(footerBlock, /height:\s*70/);
+  assert.match(footerBlock, /height:\s*userActions\.implicitHeight \+ 8/);
   assert.match(banPropBlock, /visible:\s*utility\.app\.canBanProp/);
   assert.match(banPropBlock, /enabled:\s*utility\.app\.canBanProp/);
-  assert.match(trashBlock, /visible:\s*root\.canBanProp/);
-  assert.match(trashBlock, /enabled:\s*root\.canBanProp/);
+  assert.match(trashBlock, /enabled:\s*root\.localWornPropId\.length > 0/);
+  assert.match(trashBlock, /onClicked: root\.removeProp\(root\.localWornPropId\)/);
+  assert.doesNotMatch(trashBlock, /banProp|canBanProp/);
+  assert.match(banPropBlock, /onClicked: utility\.app\.banProp/);
   assert.doesNotMatch(assetsBlock, /canBan(User|Prop)/);
 });
 
@@ -727,13 +735,14 @@ test("moderation roster scrolls inside fixed operator panel", () => {
   assert.ok(rosterOffset < propOffset);
   assert.ok(propOffset < statusOffset);
   const rosterBlock = roomUtilityQml.slice(rosterOffset, rosterOffset + 900);
-  assert.match(rosterBlock, /Flickable/);
+  assert.match(roomUtilityQml, /PanelScroll\s*\{\s*id: moderationScroll\s*objectName: "palaceModerationRoster"/);
+  assert.match(roomUtilityQml, /component PanelScroll: Flickable/);
   assert.match(
     rosterBlock,
     /contentHeight:\s*moderationRosterContent\.implicitHeight/,
   );
   assert.match(
-    rosterBlock,
+    roomUtilityQml,
     /flickableDirection:\s*Flickable\.VerticalFlick/,
   );
   assert.match(
@@ -748,33 +757,23 @@ test("operator utilities keep selected-user moderation and keyboard access", () 
   assert.match(mainQml, /function selectedModerationUserName\(\)/);
   assert.match(
     mainQml,
-    /onParticipantsChanged:\s*syncSelectedModerationUser\(\)/,
+    /onParticipantsChanged:\s*\{\s*syncSelectedModerationUser\(\)/,
   );
   assert.match(
     mainQml,
-    /function syncSelectedModerationUser\(\)[\s\S]{0,520}selectedModerationUserId = participantUserId/,
+    /function syncSelectedModerationUser\(\)[\s\S]{0,320}!selectedModerationUser\(\)\)\s*selectedModerationUserId = ""/,
   );
 
   const statusUserOffset = mainQml.indexOf(
     'objectName: "palaceStatusSelectedUser"',
   );
-  const statusBanOffset = mainQml.indexOf(
-    'objectName: "palaceStatusBanUserButton"',
-  );
-  assert.ok(statusUserOffset >= 0 && statusBanOffset > statusUserOffset);
-  const statusUserBlock = mainQml.slice(statusUserOffset, statusBanOffset);
-  const statusBanBlock = mainQml.slice(statusBanOffset, statusBanOffset + 420);
-  const statusBanBlockLong = mainQml.slice(
-    statusBanOffset,
-    statusBanOffset + 720,
-  );
+  assert.ok(statusUserOffset >= 0);
+  const statusUserBlock = mainQml.slice(statusUserOffset, statusUserOffset + 620);
   assert.match(statusUserBlock, /text: root\.selectedModerationUserName\(\)\.length > 0/);
   assert.match(statusUserBlock, /onClicked:\s*root\.userListOpen = true/);
-  assert.match(statusBanBlock, /visible:\s*root\.canBanUser/);
-  assert.match(
-    statusBanBlockLong,
-    /onClicked:\s*root\.banUser\(subjectUserId\)/,
-  );
+  assert.doesNotMatch(mainQml, /palaceStatusBanUserButton/);
+  assert.match(roomUtilityQml, /selectedUserId !== app\.localUserId/);
+  assert.match(roomUtilityQml, /enabled: utility\.app\.canBanUser && utility\.hasOtherUserSelected/);
 
   const rosterOffset = roomUtilityQml.indexOf(
     'objectName: "palaceModerationRoster"',
@@ -826,7 +825,7 @@ test("operator utilities keep selected-user moderation and keyboard access", () 
   assert.ok(participantSelectOffset >= 0);
   const participantSelectBlock = participantViewQml.slice(
     participantSelectOffset,
-    participantSelectOffset + 640,
+    participantViewQml.indexOf('objectName: "palaceWornProp"', participantSelectOffset),
   );
   assert.match(
     participantSelectBlock,
@@ -834,8 +833,9 @@ test("operator utilities keep selected-user moderation and keyboard access", () 
   );
   assert.match(
     participantSelectBlock,
-    /onClicked:[\s\S]{0,120}participantView\.app\.selectedModerationUserId[\s\S]{0,80}= participantView\.participantUserId/,
+    /onClicked:[\s\S]*participantView\.app\.selectedModerationUserId = participantView\.selected\s*\? "" : participantView\.participantUserId/,
   );
+  assert.match(participantSelectBlock, /mouse\.button === Qt\.RightButton[\s\S]*?participantView\.app\.userListOpen = true/);
 
   assert.match(mainQml, /function closeActiveUtilityPanel\(\)/);
   assert.match(
@@ -899,4 +899,26 @@ test("prop placement uses bounded layer presets and click preview", () => {
     assetAuthoringPanelQml,
     /Pick layer, then click prop preview to set hot spot/,
   );
+});
+
+
+test("Delivery keeps the room selected by the verified door on each automatic refresh", () => {
+  const start = coreImpl.slice(coreImpl.indexOf("std::string PalaceCoreImpl::startDelivery("),
+    coreImpl.indexOf("std::string PalaceCoreImpl::subscribeRoom("));
+  assert.match(start, /roomIdForAlias\(\s*m_projection\.currentRoomId\(\)\)/);
+  assert.match(start, /rebindRoom\(roomId, roomEpoch\)/);
+  assert.match(start, /isRoomLocked\(roomId\)[\s\S]*?m_deliverySession->configure\(config\)/);
+  assert.match(start, /config\.roomId = roomId/);
+  assert.doesNotMatch(start, /m_deliveryAuthority\.entryRoomId\(\)/);
+  const projection = coreImpl.slice(coreImpl.indexOf("std::string PalaceCoreImpl::participantProjection("),
+    coreImpl.indexOf("std::string PalaceCoreImpl::deliveryNodeStatus("));
+  for (const field of ["room", "palaceId", "speechId", "recentSpeech", "createdAt", "face", "faceColor", "drawings"])
+    assert.ok(projection.includes('QStringLiteral("' + field + '")'), field);
+  const publish = coreImpl.slice(coreImpl.indexOf("std::string PalaceCoreImpl::publishDelivery("),
+    coreImpl.indexOf("std::string PalaceCoreImpl::nextDeliveryRequestIdLocked("));
+  const presence = coreImpl.slice(coreImpl.indexOf("std::string PalaceCoreImpl::announceDeliveryPresence("),
+    coreImpl.indexOf("void PalaceCoreImpl::refreshDeliveryPresenceIfDue("));
+  assert.match(projection, /matchesRoomAlias\(alias\)[\s\S]*?return "\[\]"/);
+  for (const operation of [presence, publish])
+    assert.match(operation, /matchesRoomAlias\(m_projection\.currentRoomId\(\)\)[\s\S]*?return "rejected=delivery-room-mismatch"/);
 });

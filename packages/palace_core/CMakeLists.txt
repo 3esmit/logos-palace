@@ -6,6 +6,8 @@ if(NOT DEFINED ENV{LOGOS_MODULE_BUILDER_ROOT})
 endif()
 include($ENV{LOGOS_MODULE_BUILDER_ROOT}/cmake/LogosModule.cmake)
 find_package(OpenSSL REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PalaceSodium REQUIRED IMPORTED_TARGET libsodium)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network)
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/metadata.json" METADATA_JSON)
@@ -26,6 +28,13 @@ logos_module(
         src/palace_delivery.cpp
         src/palace_delivery_session.h
         src/palace_delivery_session.cpp
+        src/palace_whisper.h
+        src/palace_whisper.cpp
+        src/palace_utf8.h
+        src/palace_community.h
+        src/palace_community.cpp
+        src/palace_social_store.h
+        src/palace_social_store.cpp
         src/palace_delivery_bridge.h
         src/palace_delivery_bridge.cpp
         src/palace_callback_lifetime.h
@@ -102,4 +111,4 @@ logos_module(
         src
 )
 
-target_link_libraries(${MODULE_NAME}_module_plugin PRIVATE OpenSSL::Crypto Qt6::Core Qt6::Gui Qt6::Network)
+target_link_libraries(${MODULE_NAME}_module_plugin PRIVATE OpenSSL::Crypto PkgConfig::PalaceSodium Qt6::Core Qt6::Gui Qt6::Network)

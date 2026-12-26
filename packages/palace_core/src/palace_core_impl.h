@@ -435,6 +435,15 @@ public:
                               int64_t roomEpoch);
     std::string deliverySessionStatus();
     std::string participantProjection();
+    std::string communityState();
+    std::string privateMessages();
+    std::string whisper(const std::string& recipientId, const std::string& text,
+                        const std::string& context);
+    std::string createCommunityRoom(const std::string& name, const std::string& theme);
+    std::string enterCommunityRoom(const std::string& id);
+    std::string leaveCommunityRoom();
+    std::string forgetCommunityRoom(const std::string& id);
+    std::string setAvatarLayer(const std::string& layer, const std::string& pixels, bool visible);
     std::string deliveryNodeStatus();
     std::string say(const std::string& text);
     std::string move(int64_t x, int64_t y);
@@ -718,12 +727,21 @@ private:
         const std::string& logicalRequestId,
         const std::string& moduleRequestId,
         PendingDeliveryModuleEvent event);
-    std::string announceDeliveryPresence();
+    enum class PresenceChange { Refresh, Create, Enter, Leave, Layer };
+    std::string announceDeliveryPresence(PresenceChange change = PresenceChange::Refresh,
+                                         const std::string& key = {},
+                                         const std::string& value = {}, bool visible = true);
+    palace::DeliveryPolicy socialScopeLocked();
+    bool saveSocialLocked();
+    void projectPublicationLocked(const palace::DeliverySessionTransition& publication,
+                                  std::int64_t now);
     void refreshDeliveryPresenceIfDue();
     void flushDeliveryOutbox();
     std::string publishDelivery(palace::DeliveryKind kind,
                                 const std::string& payload,
-                                std::int64_t lifetimeSeconds);
+                                std::int64_t lifetimeSeconds,
+                                const std::string& recipientId = {},
+                                const std::string& context = {});
     std::string nextDeliveryRequestIdLocked(const std::string& prefix);
     void registerStorageCallbacks();
     void storageNodeChanged(const std::string& payload);
@@ -944,6 +962,7 @@ private:
     const palace::DeliverySignatureSigner* m_deliverySigner = nullptr;
     palace::Ed25519EnvelopeVerifier m_deliveryVerifier;
     palace::DeliveryRequestCorrelation m_deliveryRequestCorrelation;
+    palace::DeliveryLocalEchoes m_deliveryLocalEchoes;
     palace::DeliveryRecoveryCoordinator m_deliveryRecovery;
     palace::AssetAuthoringCatalog m_assetAuthoring;
     std::unique_ptr<palace::ProjectionStore> m_projectionStore;
@@ -1000,6 +1019,12 @@ private:
     std::string m_deliveryNodeConfig;
     std::string m_deliveryProfile;
     std::string m_deliveryDisplayName;
+    std::string m_socialAccount;
+    std::string m_socialParent;
+    palace::SocialPresence m_socialPresence;
+    std::map<std::string, palace::CommunityRoom> m_savedRooms;
+    std::map<std::string, palace::CommunityRoom> m_unverifiedRooms;
+    bool m_socialSaveFailed = false;
     std::int64_t m_deliveryKeyEpoch = 0;
     std::optional<palace::PalaceLezProfileV1> m_lezProfile;
     std::string m_persistenceRoot;

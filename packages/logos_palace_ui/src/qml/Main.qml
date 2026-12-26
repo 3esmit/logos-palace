@@ -149,7 +149,169 @@ Item {
                    && onboardingStorageCatalog.trim().length > 0
                    && onboardingStoragePeerEndpoint.trim().length > 0)))
 
-    readonly property var participants: parseParticipants(participantProjection)
+    readonly property string palaceId: encodedStatusValue(palaceState, "id")
+    function scopedState(encoded) {
+        if (!roomUsable || !localUserId || localUserId === "none")
+            return {}
+        try {
+            const state = JSON.parse(encoded || "{}")
+            if (state && state.userId === localUserId && state.room === roomTitle.toLowerCase()
+                    && state.palaceId === palaceId)
+                return state
+        } catch (error) {}
+        return {}
+    }
+
+    readonly property var communityState: scopedState(backend && backend.communityState)
+    readonly property var communityRooms: Array.isArray(communityState.rooms) ? communityState.rooms : []
+    readonly property var activeCommunity: communityRooms.find(r => r.id && r.id === communityState.active)
+    readonly property string communityRoomId: activeCommunity ? activeCommunity.id : ""
+    readonly property string communityRoomName: activeCommunity ? activeCommunity.name : ""
+    readonly property string communityInvite: activeCommunity ? String(communityState.invite || "") : ""
+    readonly property string displayRoomTitle: activeCommunity
+        ? communityRoomName + "  ·  " + roomTitle : roomTitle
+    readonly property string communityTheme: activeCommunity ? activeCommunity.theme : "classic"
+    property var communityRequest: null
+    readonly property bool communityRoomPending: !!communityRequest
+    property string communityFailure: ""
+    readonly property string communityRoomError: communityFailure || (communityState.saveFailed
+        ? "Changes are live. Could not save rooms or art on this device." : "")
+    property bool avatarEditorOpen: false
+    property bool whisperOpen: false
+    property string whisperPeerId: ""
+    readonly property var privateMessages: {
+        const state = scopedState(backend && backend.privateMessages)
+        if (state.context !== communityRoomId || state.binding !== communityState.binding
+                || !Array.isArray(state.messages))
+            return []
+        return state.messages.filter(m => m && m.id && (m.senderId === localUserId
+            || (m.recipientId === localUserId && !mutedUserIds.includes(m.senderId))))
+    }
+    // The backend projects just the active room. Keep read markers for the
+    // other rooms in the same parent while their messages are still live.
+    property var readWhispers: []
+    function whisperKey(message) {
+        return communityRoomId + "/" + message.id
+    }
+    readonly property var unreadWhispers: privateMessages.filter(m =>
+        m.recipientId === localUserId && !readWhispers.includes(whisperKey(m)))
+
+    function markThreadRead() {
+        if (!whisperOpen || !whisperPeerId)
+            return
+        const seen = privateMessages.filter(m => m.recipientId === localUserId
+            && m.senderId === whisperPeerId).map(whisperKey)
+        if (seen.length)
+            readWhispers = readWhispers.filter(id => !seen.includes(id)).concat(seen).slice(-64)
+    }
+
+    function openWhisper(userId) {
+        if (!roomUsable)
+            return
+        const peer = String(userId || "")
+        if (peer && (peer === localUserId || (!participants.some(p => p.userId === peer)
+                && !privateMessages.some(m => m.senderId === peer || m.recipientId === peer))))
+            return
+        whisperPeerId = peer
+        whisperOpen = true
+        markThreadRead()
+    }
+
+    function whisper(userId, text, accepted, rejected) {
+        if (!whisperOpen || !roomUsable || !backend || userId === localUserId
+                || userId !== whisperPeerId || mutedUserIds.includes(userId)
+                || !participants.some(p => p.userId === userId))
+            return false
+        logos.watch(backend.whisper(userId, String(text), communityRoomId), function(receipt) {
+            if (String(receipt).startsWith("ok;"))
+                accepted()
+            else
+                rejected("Message not sent. Check the recipient and connection.")
+        }, function() { rejected("No response from Palace. Check your connection.") })
+        return true
+    }
+
+    function openDirectInvite(token, completed) {
+        // Keep the browser handoff separate from native Palace workflows.
+        if (!backend || typeof backend.openDirectInvite !== "function") {
+            completed(false)
+            return
+        }
+        logos.watch(backend.openDirectInvite(token), function(receipt) {
+            completed(String(receipt) === "ok;direct-requested")
+        }, function() { completed(false) })
+    }
+
+    function setAvatarLayer(layer, pixels, visible, accepted, rejected) {
+        if (!roomUsable || !backend) {
+            rejected()
+            return false
+        }
+        watchAction(backend.setAvatarLayer(layer, pixels, visible), function(receipt) {
+            if (receipt.startsWith("ok;")) accepted()
+            else rejected()
+        }, rejected)
+        return true
+    }
+
+    function communityRoomNameValid(name) {
+        if (typeof name !== "string" || !name.trim())
+            return false
+        const points = name.replace(/[\ud800-\udbff][\udc00-\udfff]/g, "_")
+        return points.length <= 36
+            && !/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/.test(points)
+    }
+
+    function communityAction(invoke) {
+        if (!roomUsable || !backend || communityRoomPending)
+            return false
+        const request = {}
+        communityRequest = request
+        communityFailure = ""
+        const rejected = function(receipt) {
+            if (communityRequest !== request)
+                return
+            communityRequest = null
+            communityFailure = receipt.includes("book-full") ? "Forget a saved room to make space."
+                : receipt.includes("parent-locked") ? "The parent room is locked."
+                : receipt.includes("room-unavailable") ? "Room unavailable. Check the code and parent room."
+                : receipt.includes("store-failed") ? "Could not update saved rooms on this device."
+                : "Could not update rooms. Check your connection and try again."
+        }
+        logos.watch(invoke(), function(receipt) {
+            if (communityRequest !== request)
+                return
+            if (!String(receipt).startsWith("ok;"))
+                rejected(String(receipt))
+            else
+                communityRequest = null
+        }, function() { rejected("") })
+        return true
+    }
+
+    function createCommunityRoom(name, theme) {
+        return communityRoomNameValid(name)
+            && communityAction(() => backend.createCommunityRoom(name.trim(), theme))
+    }
+    function enterCommunityRoom(id) {
+        return communityAction(() => backend.enterCommunityRoom(id))
+    }
+    function leaveCommunityRoom() {
+        return communityAction(() => backend.leaveCommunityRoom())
+    }
+    function forgetCommunityRoom(id) {
+        return communityAction(() => backend.forgetCommunityRoom(id))
+    }
+
+    readonly property string parentScope: roomUsable
+        ? palaceId + "/" + roomTitle + "/" + localUserId + "/" + (communityState.binding || "") : ""
+    readonly property string roomScope: parentScope ? parentScope + "/" + communityRoomId : ""
+    onParentScopeChanged: {
+        communityRequest = null
+        readWhispers = []
+        mutedUserIds = []
+    }
+    readonly property var participants: parseParticipants(participantProjection, roomTitle, palaceId)
     readonly property var authoringAssets:
         parseAuthoringAssets(assetAuthoringState)
     readonly property var activePropAsset:
@@ -173,7 +335,6 @@ Item {
     readonly property string sharedStoragePeerEndpoint:
         onboardingStoragePeerEndpoint
     readonly property string sharedPalaceAddress: {
-        var palaceId = encodedStatusValue(palaceState, "id")
         return /^[0-9a-f]{64}$/.test(palaceId)
             ? "palace://" + palaceId : onboardingCreatedPalaceUri
     }
@@ -285,34 +446,125 @@ Item {
     property string propDraftAnchorX: ""
     property string propDraftAnchorY: ""
     property string propDraftLayer: ""
+    readonly property string localUserId: encodedStatusValue(identityState, "identity")
+    readonly property var localParticipant: participants.find(
+        person => person.userId === localUserId) || ({})
+    readonly property string localWornPropId: availablePropId
+        && Array.isArray(localParticipant.props)
+        && localParticipant.props.indexOf(availablePropId) >= 0 ? availablePropId : ""
+    // The wire motion expires quickly. Keep the last observed screen
+    // position only while this same peer is continuously present here.
+    property var displayedPositions: ({})
+    property string positionScope: ""
     property int localMotionX: 5000
-    property int localMotionY: 6200
-    property string localWornPropId: ""
-    // PalaceChat-style prop bag / operator list visibility.
+    property int localMotionY: 5000
+    property var pendingMove: null
+    // Delivery permits one motion per second. Coalesce repeated clicks or
+    // arrow keys into the latest destination, scoped to this room.
+    Timer {
+        id: motionCooldown
+        interval: 1050
+        onTriggered: {
+            const next = root.pendingMove
+            root.pendingMove = null
+            if (next && root.roomUsable)
+                root.publishMove(next.x, next.y)
+        }
+    }
+    property string balloonPrefix: ""
+    property bool showNames: true
+    property int balloonTextSize: 14
+    property string balloonSpeed: "normal"
+    property bool tintBalloons: false
+    property bool preferencesOpen: false
+    property bool soundsOpen: false
+    property bool soundsEnabled: false
+    property bool faceOpen: false
+    property bool drawOpen: false
+    property bool showDrawings: true
+    property string drawMode: "pen"
+    property int drawWidth: 5
+    property int drawColor: 2
+    readonly property var drawingColors: [
+        "#1b2338", "#fff9e7", "#f44b58", "#ff9841",
+        "#ffd738", "#38c688", "#489af4", "#a66bef"
+    ]
+    readonly property var drawings: visibleDrawings()
+    function visibleDrawings() {
+        if (!roomUsable || !showDrawings)
+            return []
+        const strokes = []
+        for (const person of participants) {
+            if (mutedUserIds.includes(person.userId) || !Array.isArray(person.drawings))
+                continue
+            for (const line of person.drawings) {
+                if (!line || !Number.isInteger(line.color) || line.color < 0
+                        || line.color >= drawingColors.length || ![2, 5, 9].includes(line.width)
+                        || !Number.isSafeInteger(line.order) || typeof line.points !== "string"
+                        || !/^(?:[0-9]{6}){1,40}$/.test(line.points)
+                        || !(line.mode === "pen" || (line.mode === "fill" && line.points.length >= 18)))
+                    continue
+                strokes.push(line)
+            }
+        }
+        // Bound repaint work even when many peers draw in a busy room.
+        return strokes.sort((a, b) => a.order - b.order).slice(-512)
+    }
+
+    function sendDrawing(command) {
+        if (!drawOpen || !roomUsable)
+            return rejectedNotReady()
+        return sendSpeech(command)
+    }
+    property bool logOpen: false
     property bool propBagOpen: false
     property bool userListOpen: false
     property bool roomListOpen: false
     property string selectedModerationUserId: ""
-    // Keep whole avatars, their capped speech cards, and the in-scene door
-    // inside the clipped room while using the formerly empty lower canvas.
-    readonly property int roomCanvasHorizontalInset: 100
-    readonly property int roomCanvasTopInset: 104
-    readonly property int roomCanvasBottomInset: 166
+    property var mutedUserIds: []
+    function toggleLocalMute(userId) {
+        if (userId === localUserId || !participants.some(p => p.userId === userId))
+            return
+        mutedUserIds = mutedUserIds.includes(userId)
+            ? mutedUserIds.filter(id => id !== userId) : mutedUserIds.concat([userId])
+    }
+    readonly property bool overlayOpen: adminDrawerOpen || backgroundModerationOpen
+        || propBagOpen || roomListOpen || userListOpen || logOpen || faceOpen || drawOpen
+        || preferencesOpen || soundsOpen || avatarEditorOpen || whisperOpen
+    readonly property bool canUseDoor: roomUsable
+        && !communityRoomPending && (!!communityRoomId || roomTitle === "Lounge"
+            || (roomTitle === "Atrium" && !doorBlocked))
+    readonly property string doorLabel: communityRoomId ? "Return to " + roomTitle
+        : roomTitle === "Lounge" ? "Door to Atrium"
+        : (doorBlocked ? "Door finalizing…" : "Door to Lounge")
+
+    // Pointer and avatar coordinates share the fitted, verified image's frame.
+    readonly property int roomCanvasHorizontalInset: Math.min(100, roomView.canvasWidth * 0.13)
+    readonly property int roomCanvasTopInset: Math.min(104, roomView.canvasHeight * 0.22)
+    readonly property int roomCanvasBottomInset: Math.min(112, roomView.canvasHeight * 0.3)
     readonly property int roomCanvasVerticalInset:
         roomCanvasTopInset + roomCanvasBottomInset
-    readonly property int roomCanvasSpeechMaximumHeight: 64
-    readonly property int roomCanvasDoorHeight: 72
-    readonly property int roomCanvasDoorBottomMargin: 24
+    readonly property int roomCanvasDoorHeight: 35
+    readonly property int roomCanvasDoorBottomMargin: 9
 
-    function parseParticipants(encoded) {
+    function parseParticipants(encoded, title, currentPalace) {
         try {
             var decoded = JSON.parse(encoded)
             if (!Array.isArray(decoded))
                 return []
             var present = []
             for (var index = 0; index < decoded.length; ++index) {
-                if (decoded[index] && decoded[index].present !== false)
-                    present.push(decoded[index])
+                const person = decoded[index]
+                // A topic switch and the room title arrive through different
+                // properties. Only render peers from the displayed room.
+                if (!person || person.present === false || !person.userId)
+                    continue
+                if (person.room !== undefined && (person.room !== title.toLowerCase()
+                        || person.palaceId !== currentPalace))
+                    continue
+                if ((person.communityId || "") !== communityRoomId)
+                    continue
+                present.push(person)
             }
             return present
         } catch (error) {
@@ -338,47 +590,57 @@ Item {
     }
 
     function syncSelectedModerationUser() {
-        if (selectedModerationUser() !== null)
-            return
-        for (var index = 0; index < participants.length; ++index) {
-            var participant = participants[index] || ({})
-            var participantUserId = String(participant.userId || "")
-            if (participantUserId.length > 0) {
-                selectedModerationUserId = participantUserId
-                return
-            }
-        }
-        selectedModerationUserId = ""
+        // A departure must never silently retarget an operator action.
+        if (selectedModerationUserId && !selectedModerationUser())
+            selectedModerationUserId = ""
+    }
+
+    function focusScene() {
+        roomView.forceActiveFocus()
+    }
+
+    function focusChat() {
+        roomChatBar.focusInput()
     }
 
     function focusChatWhenUnobstructed() {
-        if (roomUsable && !backgroundModerationOpen && !propBagOpen
-                && !roomListOpen && !userListOpen)
+        if (roomUsable && !overlayOpen)
             roomChatBar.focusInput()
     }
 
+    function closePanelsExcept(panel) {
+        if (panel !== "admin") adminDrawerOpen = false
+        if (panel !== "bag") propBagOpen = false
+        if (panel !== "rooms") roomListOpen = false
+        if (panel !== "users") userListOpen = false
+        if (panel !== "log") logOpen = false
+        if (panel !== "face") faceOpen = false
+        if (panel !== "draw") drawOpen = false
+        if (panel !== "prefs") preferencesOpen = false
+        if (panel !== "sounds") soundsOpen = false
+        if (panel !== "avatar") avatarEditorOpen = false
+        if (panel !== "whisper") whisperOpen = false
+    }
+
     function closeActiveUtilityPanel() {
-        if (adminDrawerOpen) {
-            adminDrawerOpen = false
-            return true
-        }
-        if (backgroundModerationOpen) {
-            backgroundModerationOpen = false
-            return true
-        }
-        if (propBagOpen) {
-            propBagOpen = false
-            return true
-        }
-        if (roomListOpen) {
-            roomListOpen = false
-            return true
-        }
-        if (userListOpen) {
-            userListOpen = false
-            return true
-        }
-        return false
+        if (!overlayOpen)
+            return false
+        closePanelsExcept("")
+        backgroundModerationOpen = false
+        focusChatWhenUnobstructed()
+        return true
+    }
+
+    function takeDoor() {
+        if (canUseDoor && communityRoomId)
+            leaveCommunityRoom()
+        else if (canUseDoor)
+            selectFixedRoom(roomTitle === "Atrium" ? "lounge" : "atrium")
+    }
+
+    function nudge(horizontal, vertical) {
+        const start = pendingMove || {x: localMotionX, y: localMotionY}
+        moveAvatar(start.x + horizontal * 750, start.y + vertical * 750)
     }
 
     function onboardingInputReady() {
@@ -451,9 +713,9 @@ Item {
         }
         if (step === "storage-peer")
             return "Paste the creator's Storage peer endpoint to fetch room assets."
+        if (step === "invitation")
+            return "Invalid invitation. Paste the full invitation from the creator."
         if (step === "catalog") {
-            if (result.indexOf("palace-invitation-invalid") >= 0)
-                return "Invitation is invalid. Ask the Palace creator for a new one."
             if (result.indexOf("storage-catalog-required") >= 0)
                 return "Paste the shared room catalog to join this Palace."
             if (result.indexOf("storage-catalog-invalid") >= 0)
@@ -642,7 +904,7 @@ Item {
                 && onboardingInvitation.trim().length > 0
                 && !applyOnboardingInvitation()) {
             onboardingFail(
-                "catalog", "rejected=palace-invitation-invalid")
+                "invitation", "rejected=palace-invitation-invalid")
             return "rejected=palace-invitation-invalid"
         }
         if (onboardingResumeReady) {
@@ -951,6 +1213,12 @@ Item {
             && parsedAssetAnchor(propDraftAnchorY) >= 0
     }
 
+    function propAnchorFits(asset) {
+        const x = parsedAssetAnchor(propDraftAnchorX)
+        const y = parsedAssetAnchor(propDraftAnchorY)
+        return !!asset && x >= 0 && y >= 0 && x < asset.width && y < asset.height
+    }
+
     function clampAnchorToAsset(value, sourceExtent) {
         var extent = Math.max(1, Number(sourceExtent))
         var coordinate = Math.round(Number(value))
@@ -1128,14 +1396,14 @@ Item {
 
     function roomX(coordinate) {
         var usableWidth = Math.max(
-            1, roomView.width - roomCanvasHorizontalInset * 2)
+            1, roomView.canvasWidth - roomCanvasHorizontalInset * 2)
         return roomCanvasHorizontalInset
             + clampCoordinate(coordinate) * usableWidth / 10000
     }
 
     function roomY(coordinate) {
         var usableHeight = Math.max(
-            1, roomView.height - roomCanvasVerticalInset)
+            1, roomView.canvasHeight - roomCanvasVerticalInset)
         return roomCanvasTopInset
             + clampCoordinate(coordinate) * usableHeight / 10000
     }
@@ -1155,11 +1423,11 @@ Item {
         return {
             "x": canvasPixelToProtocol(
                 pixelX, roomCanvasHorizontalInset,
-                Math.max(1, roomView.width
+                Math.max(1, roomView.canvasWidth
                          - roomCanvasHorizontalInset * 2)),
             "y": canvasPixelToProtocol(
                 pixelY, roomCanvasTopInset,
-                Math.max(1, roomView.height - roomCanvasVerticalInset))
+                Math.max(1, roomView.canvasHeight - roomCanvasVerticalInset))
         }
     }
 
@@ -1217,6 +1485,8 @@ Item {
             return invocationError
         }
         var currentRoom = String(roomTitle).toLowerCase()
+        if (selectedRoom === currentRoom && communityRoomId)
+            return leaveCommunityRoom() ? "pending" : "rejected=room-transition-unavailable"
         if (selectedRoom === currentRoom) {
             invocationError = ""
             watchedActionReceipt = "ok=room-current;room=" + selectedRoom
@@ -1233,50 +1503,58 @@ Item {
         return invocationError
     }
 
-    function sendSpeech(text) {
-        if (!ready || !backend)
+    function sendSpeech(text, onAccepted, onRejected) {
+        if (!roomUsable || !backend || whisperOpen || communityRoomPending) {
+            if (onRejected)
+                onRejected()
             return rejectedNotReady()
-        return watchAction(backend.say(String(text)), null)
+        }
+        return watchAction(backend.say(String(text)), onAccepted, onRejected)
     }
 
     function moveAvatar(x, y) {
-        if (!ready || !backend)
+        if (!roomUsable || !backend)
             return rejectedNotReady()
-        var nextX = Math.round(Number(x))
-        var nextY = Math.round(Number(y))
+        const nextX = clampCoordinate(x)
+        const nextY = clampCoordinate(y)
+        if (motionCooldown.running) {
+            pendingMove = {x: nextX, y: nextY}
+            return "pending"
+        }
+        return publishMove(nextX, nextY)
+    }
+
+    function publishMove(nextX, nextY) {
+        const scope = roomScope
+        motionCooldown.restart()
         return watchAction(backend.moveAvatar(nextX, nextY), function () {
-            localMotionX = clampCoordinate(nextX)
-            localMotionY = clampCoordinate(nextY)
+            if (scope === roomScope) {
+                localMotionX = nextX
+                localMotionY = nextY
+            }
         })
     }
 
     function wearProp(propId) {
-        if (!ready || !backend)
+        if (!roomUsable || !backend)
             return rejectedNotReady()
-        var selectedProp = String(propId)
-        if (!validAssetIdentifier(selectedProp)) {
+        if (!validAssetIdentifier(propId) || propId !== availablePropId) {
             invocationError = "rejected=prop-id-invalid"
             ++invocationSequence
             return invocationError
         }
-        return watchAction(backend.wearProp(selectedProp), function () {
-            localWornPropId = selectedProp
-        })
+        return watchAction(backend.wearProp(propId), null)
     }
 
     function removeProp(propId) {
-        if (!ready || !backend)
+        if (!roomUsable || !backend)
             return rejectedNotReady()
-        var selectedProp = String(propId)
-        if (!validAssetIdentifier(selectedProp)) {
+        if (!validAssetIdentifier(propId) || propId !== availablePropId) {
             invocationError = "rejected=prop-id-invalid"
             ++invocationSequence
             return invocationError
         }
-        return watchAction(backend.removeProp(selectedProp), function () {
-            if (localWornPropId === selectedProp)
-                localWornPropId = ""
-        })
+        return watchAction(backend.removeProp(propId), null)
     }
 
     function storageStartStorage(configJson) {
@@ -1995,7 +2273,7 @@ Item {
     }
 
     function useDoor() {
-        if (!ready || !backend)
+        if (!canUseDoor || !backend)
             return rejectedNotReady()
         return watchAction(backend.useSpot("door"), null)
     }
@@ -2030,25 +2308,24 @@ Item {
         }
     }
 
-    onAdminDrawerOpenChanged: {
-        if (!adminDrawerOpen)
-            focusChatWhenUnobstructed()
+    onWhisperOpenChanged: {
+        if (whisperOpen)
+            closePanelsExcept("whisper")
+        else
+            whisperPeerId = ""
     }
-
-    onPropBagOpenChanged: {
-        if (!propBagOpen)
-            focusChatWhenUnobstructed()
-    }
-
-    onRoomListOpenChanged: {
-        if (!roomListOpen)
-            focusChatWhenUnobstructed()
-    }
-
-    onUserListOpenChanged: {
-        if (!userListOpen)
-            focusChatWhenUnobstructed()
-    }
+    onPrivateMessagesChanged: markThreadRead()
+    onAvatarEditorOpenChanged: if (avatarEditorOpen) closePanelsExcept("avatar")
+    onAdminDrawerOpenChanged: if (adminDrawerOpen) closePanelsExcept("admin")
+    onPropBagOpenChanged: if (propBagOpen) closePanelsExcept("bag")
+    onRoomListOpenChanged: if (roomListOpen) closePanelsExcept("rooms")
+    onUserListOpenChanged: if (userListOpen) closePanelsExcept("users")
+    onLogOpenChanged: if (logOpen) closePanelsExcept("log")
+    onFaceOpenChanged: if (faceOpen) closePanelsExcept("face")
+    onDrawOpenChanged: if (drawOpen) closePanelsExcept("draw")
+    onPreferencesOpenChanged: if (preferencesOpen) closePanelsExcept("prefs")
+    onSoundsOpenChanged: if (soundsOpen) closePanelsExcept("sounds")
+    onOverlayOpenChanged: if (!overlayOpen) focusChatWhenUnobstructed()
 
     onReadyChanged: {
         if (ready)
@@ -2061,193 +2338,261 @@ Item {
 
     onRoomUsableChanged: {
         if (!roomUsable) {
-            adminDrawerOpen = false
-            backgroundModerationOpen = false
-            propBagOpen = false
-            roomListOpen = false
-            userListOpen = false
+            closeActiveUtilityPanel()
             return
         }
         focusChatWhenUnobstructed()
     }
 
-    onParticipantsChanged: syncSelectedModerationUser()
+    function updatePresentation() {
+        const previous = positionScope === roomScope ? displayedPositions : {}
+        const positions = {}
+        if (roomScope) {
+            for (const person of participants) {
+                const prior = previous[person.userId] || {}
+                const point = Number.isFinite(person.x) && Number.isFinite(person.y) ? person : prior
+                // An index-based delegate can be reassigned when someone
+                // leaves. Keep the balloon clock with its author and event.
+                const speechId = person.speechId || person.speech || ""
+                positions[person.userId] = {
+                    x: point.x, y: point.y, speechId: speechId,
+                    firstSeen: speechId === prior.speechId ? prior.firstSeen : Date.now(),
+                    clock: speechId === prior.speechId ? prior.clock : { deadline: 0, expired: false }
+                }
+            }
+        }
+        positionScope = roomScope
+        displayedPositions = positions
+        const index = participants.findIndex(person => person.userId === localUserId)
+        if (index >= 0) {
+            const point = positions[localUserId] || {}
+            localMotionX = protocolCoordinate(point.x, index, participants.length)
+            localMotionY = protocolCoordinate(point.y, participants.length - index - 1,
+                                              participants.length)
+        }
+    }
+
+    onParticipantsChanged: {
+        syncSelectedModerationUser()
+        updatePresentation()
+    }
+
+    onRoomScopeChanged: {
+        whisperOpen = false
+        whisperPeerId = ""
+        avatarEditorOpen = false
+        communityFailure = ""
+        drawOpen = false
+        motionCooldown.stop()
+        pendingMove = null
+        selectedModerationUserId = ""
+        localMotionX = 5000
+        localMotionY = 5000
+        updatePresentation()
+        roomChatBar.reset()
+    }
 
     Shortcut {
         sequence: "Esc"
-        enabled: root.roomUsable
-            && (root.adminDrawerOpen || root.backgroundModerationOpen
-            || root.propBagOpen
-            || root.roomListOpen || root.userListOpen
-                )
+        enabled: root.roomUsable && root.overlayOpen
         onActivated: root.closeActiveUtilityPanel()
     }
+    readonly property bool roomShortcutsEnabled: roomUsable && !backgroundModerationOpen && !adminDrawerOpen
+    Shortcut {
+        sequence: "Ctrl+Y"
+        enabled: root.roomShortcutsEnabled
+        onActivated: root.soundsOpen = !root.soundsOpen
+    }
+    Shortcut {
+        sequence: "Ctrl+S"
+        enabled: root.roomShortcutsEnabled
+        onActivated: {
+            root.soundsEnabled = !root.soundsEnabled
+            root.soundsOpen = true
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+D"
+        enabled: root.roomShortcutsEnabled
+        onActivated: root.drawOpen = !root.drawOpen
+    }
+    Shortcut {
+        sequence: "Ctrl+L"
+        enabled: root.roomShortcutsEnabled
+        onActivated: root.logOpen = !root.logOpen
+    }
+    Shortcut {
+        sequence: "Ctrl+G"
+        enabled: root.roomShortcutsEnabled
+        onActivated: root.roomListOpen = !root.roomListOpen
+    }
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: root.roomShortcutsEnabled
+        onActivated: root.userListOpen = !root.userListOpen
+    }
+    Shortcut {
+        sequence: "Ctrl+P"
+        enabled: root.roomShortcutsEnabled
+        onActivated: root.propBagOpen = !root.propBagOpen
+    }
 
-    // Palace Chat Official / classic main window:
-    // top utility toolbar → View Screen → Users strip → input + bag/trash.
     Rectangle {
         anchors.fill: parent
         enabled: root.roomUsable
-        color: "#c0c0c0"
+        color: "#f7f8fc"
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 2
             spacing: 0
 
-            RoomToolbar {
-                app: root
-            }
-
+            RoomToolbar { id: toolbar; app: root; dockHost: dock }
             RoomView {
                 id: roomView
                 app: root
+                RoomUtilityPanels { anchors.fill: parent; app: root }
+                SpeechPreferences {
+                    app: root
+                    anchors { top: parent.top; right: parent.right; margins: 8 }
+                }
+                RoomSounds {
+                    id: roomSounds
+                    app: root
+                    anchors { top: parent.top; right: parent.right; margins: 8 }
+                }
+                DrawingPalette {
+                    app: root
+                    anchors { top: parent.top; left: parent.left; margins: 8 }
+                }
+                FacePalette {
+                    app: root
+                    anchors { top: parent.top; left: parent.left; margins: 8 }
+                }
+                Whispers { app: root; anchors.centerIn: parent }
+                AvatarEditor { app: root; anchors.centerIn: parent }
+                RoomLog {
+                    id: roomLog
+                    app: root
+                    onNewSpeech: (text, createdAt) => roomSounds.observe(text, createdAt)
+                    anchors { top: parent.top; right: parent.right; margins: 8 }
+                }
             }
 
-
-
-            // Occupancy strip (PalaceChat: room name | Users:n/max | bag | trash).
             Rectangle {
-                id: statusStrip
                 objectName: "palaceStatusStrip"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 24
-                color: "#d4d0c8"
-                border.color: "#808080"
+                readonly property bool stacked: width < 860 || (root.selectedModerationUserId && width < 1050)
+                Layout.preferredHeight: stacked ? 44 + toolbar.dockHeight : Math.max(44, toolbar.dockHeight + 12)
+                color: "#f7f8fc"
+
+                Item {
+                    id: dock
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    width: parent.stacked ? parent.width - 24 : toolbar.dockWidth
+                    height: toolbar.dockHeight
+                    y: parent.stacked ? 40 : (parent.height - height) / 2
+                }
 
                 RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 6
-                    anchors.rightMargin: 4
-                    spacing: 6
-
+                    anchors.left: parent.left
+                    anchors.leftMargin: 14
+                    anchors.right: parent.stacked ? parent.right : dock.left
+                    anchors.rightMargin: 12
+                    height: parent.stacked ? 40 : parent.height
+                    spacing: 8
                     Text {
-                        text: root.roomTitle
-                        color: "#000000"
-                        font.pixelSize: 11
-                        font.bold: true
-                        elide: Text.ElideRight
                         Layout.fillWidth: true
+                        text: root.displayRoomTitle + (root.roomLocked
+                            ? (root.communityRoomId ? "  ·  Parent locked" : "  ·  Locked") : "")
+                            + (root.communityState.saveFailed ? "  ·  Local save failed" : "")
+                        textFormat: Text.PlainText
+                        color: "#242840"
+                        font.bold: true
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
                     }
                     Text {
                         text: "Users: " + root.participants.length
-                            + "/" + Math.max(
-                                32, root.participants.length)
-                        color: "#000000"
-                        font.pixelSize: 11
+                        color: "#242840"
+                        font.pixelSize: 12
                     }
-                    Button {
+                    ClassicButton {
                         objectName: "palaceStatusSelectedUser"
                         text: root.selectedModerationUserName().length > 0
-                            ? "Op: "
-                              + root.selectedModerationUserName()
-                            : "Op: select user"
-                        Accessible.name: text
-                        Layout.preferredHeight: 22
-                        Layout.preferredWidth: 136
-                        enabled: root.ready
+                            ? root.selectedModerationUserName() : "People"
+                        hint: "Open the list of people in this room"
+                        Layout.preferredHeight: 30
+                        Layout.preferredWidth: Math.min(136, root.width * 0.2)
+                        visible: root.width >= 420 && root.selectedModerationUserId.length > 0
                         onClicked: root.userListOpen = true
                     }
-                    Button {
-                        objectName: "palaceStatusBanUserButton"
-                        property string subjectUserId:
-                            root.selectedModerationUserId
-                        text: "Ban"
-                        Accessible.name: "Ban selected user"
-                        Layout.preferredHeight: 22
-                        Layout.preferredWidth: 42
-                        visible: root.canBanUser
-                        enabled: root.canBanUser
-                            && subjectUserId.length === 64
-                            && root.selectedModerationUser() !== null
-                        onClicked: root.banUser(subjectUserId)
-                    }
-                    // Classic suitcase / trash sit on the status strip.
-                    Button {
+                    ClassicButton {
                         objectName: "palacePropBag"
-                        text: "🧳"
-                        Accessible.name: "Prop bag"
-                        Layout.preferredHeight: 22
-                        Layout.preferredWidth: 28
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Prop bag"
-                        enabled: root.ready
+                        text: root.width < 400 ? "Bag" : "Prop bag"
+                        hint: "Prop bag  (Ctrl+P)"
+                        Layout.preferredHeight: 30
+                        checked: root.propBagOpen
                         onClicked: root.propBagOpen = !root.propBagOpen
                     }
-                    Button {
+                    ClassicButton {
                         objectName: "palacePropTrash"
-                        text: "🗑"
-                        Accessible.name: root.availablePropId.length > 0
-                            ? "Discard or ban assigned prop" : "Trash"
-                        Layout.preferredHeight: 22
-                        Layout.preferredWidth: 28
-                        ToolTip.visible: hovered
-                        ToolTip.text: root.availablePropId.length > 0
-                            ? "Discard / ban assigned prop"
-                            : "Trash"
-                        visible: root.canBanProp
-                        enabled: root.canBanProp
-                            && root.availablePropId.length > 0
-                        onClicked: {
-                            if (root.localWornPropId
-                                    === root.availablePropId)
-                                root.removeProp(root.availablePropId)
-                            root.banProp(root.availablePropId)
-                        }
+                        text: "Take off"
+                        visible: root.localWornPropId.length > 0
+                        hint: "Take off your prop and keep it in the bag"
+                        Layout.preferredHeight: 30
+                        enabled: root.localWornPropId.length > 0
+                        onClicked: root.removeProp(root.localWornPropId)
                     }
                 }
             }
 
-            ChatBar {
-                id: roomChatBar
-                app: root
-            }
+            ChatBar { id: roomChatBar; app: root }
 
             Text {
                 objectName: "palaceLastActionReceipt"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 14
-                text: root.lastActionReceipt.length > 0
-                    ? root.lastActionReceipt : ""
-                color: root.lastActionReceipt.indexOf("rejected=") === 0
-                       || root.lastActionReceipt.indexOf(
-                           "degraded;reason=") === 0
-                    ? "#800000" : "#006400"
-                font.pixelSize: 9
+                readonly property string receipt: root.lastActionReceipt
+                text: {
+                    if (receipt.includes("sender-banned"))
+                        return "You can’t send messages or move in this room."
+                    if (receipt.includes("room-locked"))
+                        return "That room is locked."
+                    if (receipt.includes("outbox-not-empty"))
+                        return "Waiting for your pending messages. Try the door again shortly."
+                    if (receipt.includes("delivery-session-not-configured"))
+                        return "Live chat is offline. Check your Delivery connection."
+                    if (receipt.includes("delivery-room-mismatch"))
+                        return "Reconnecting to this room. Please try again."
+                    return "Action unavailable. See the details in Assets."
+                }
+                textFormat: Text.PlainText
+                color: "#862221"
+                font.pixelSize: 11
                 elide: Text.ElideRight
-                visible: root.lastActionReceipt.length > 0
+                visible: receipt.indexOf("rejected=") === 0 || receipt.indexOf("degraded;") === 0
             }
-        } // main ColumnLayout
-
-        RoomUtilityPanels {
-            app: root
+            ConnectionStatus {
+                objectName: "palaceDeliveryStatus"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 24
+                ready: root.ready
+                peerCount: root.connectedPeerCount
+                deliveryState: root.statusValue("state") || "offline"
+                syncState: root.syncDisplayState
+                storageState: root.storageDisplayState
+                lezReady: root.encodedStatusValue(root.lezState, "ready") === "1"
+                palaceState: root.encodedStatusValue(root.palaceState, "palace") || "closed"
+                localDevelopment: root.localDevelopmentMode
+                doorPhase: root.doorVmPhase || "idle"
+            }
         }
 
-        // Stable inspector alias for pre-layout action dock (now input strip).
         Item {
             objectName: "palaceActionDock"
             visible: false
             width: 0
             height: 0
-        }
-
-        ConnectionStatus {
-            objectName: "palaceDeliveryStatus"
-            anchors.left: parent.left
-            anchors.bottom: parent.bottom
-            anchors.margins: 2
-            width: Math.min(parent.width - 4, 420)
-            z: 15
-            ready: root.ready
-            peerCount: root.connectedPeerCount
-            deliveryState: root.statusValue("state") || "offline"
-            syncState: root.syncDisplayState
-            storageState: root.storageDisplayState
-            lezReady: root.encodedStatusValue(root.lezState, "ready") === "1"
-            palaceState: root.encodedStatusValue(root.palaceState, "palace")
-                || "closed"
-            localDevelopment: root.localDevelopmentMode
-            doorPhase: root.doorVmPhase || "idle"
         }
 
         AdminDrawer {
@@ -2256,7 +2601,6 @@ Item {
             enabled: visible
             onClosed: root.adminDrawerOpen = false
         }
-
     }
 
     AssetAuthoringPanel {

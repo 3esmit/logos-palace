@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../room"
 
 ColumnLayout {
     required property Item app
@@ -9,7 +10,7 @@ ColumnLayout {
 
     Text {
         text: "Props"
-        color: "#fff2cf"
+        color: "#20243b"
         font.bold: true
         font.pixelSize: 13
     }
@@ -18,11 +19,11 @@ ColumnLayout {
         text: app.availablePropId.length > 0
             ? "Assigned prop: " + app.availablePropId
             : "No prop assigned."
-        color: "#c9b78e"
+        color: "#555c76"
         wrapMode: Text.Wrap
         font.pixelSize: 11
     }
-    Button {
+    ClassicButton {
         Layout.fillWidth: true
         text: "Ban assigned prop"
         enabled: app.canBanProp && app.availablePropId.length > 0

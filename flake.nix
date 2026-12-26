@@ -241,6 +241,7 @@
               ./tests/palace_asset_inputs.mjs
               ./tests/palace_ui_lifecycle.mjs
               ./tests/palace_ui_lifecycle.test.mjs
+              ./tests/palace_social_flow.mjs
               ./tests/basecamp_local_mvp_user_flow.mjs
               ./tests/palace_e2e_user_story.mjs
             ];
@@ -249,6 +250,7 @@
           { nativeBuildInputs = [ pkgs.nodejs ]; }
           ''
             node --check ${productSource}/tests/palace_e2e_user_story.mjs
+            node --check ${productSource}/tests/palace_social_flow.mjs
             node --check ${productSource}/tests/basecamp_local_mvp_user_flow.mjs
             node --test ${productSource}/tests/basecamp_local_mvp_runner.test.mjs \
               ${productSource}/tests/palace_ui_lifecycle.test.mjs

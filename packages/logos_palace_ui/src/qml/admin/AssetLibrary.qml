@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../room"
 import "../components"
 
 ColumnLayout {
@@ -11,7 +12,7 @@ ColumnLayout {
 
     Text {
         text: "Assets"
-        color: "#fff2cf"
+        color: "#20243b"
         font.bold: true
         font.pixelSize: 13
     }
@@ -21,11 +22,11 @@ ColumnLayout {
         text: app.canManageAssets
             ? "Select, approve, publish, and assign from the asset authoring view."
             : "Read-only. Only the Palace owner can change assets."
-        color: "#c9b78e"
+        color: "#555c76"
         wrapMode: Text.Wrap
         font.pixelSize: 11
     }
-    Button {
+    ClassicButton {
         Layout.fillWidth: true
         text: "Manage assets"
         enabled: app.ready
@@ -36,6 +37,6 @@ ColumnLayout {
         visible: !app.canManageAssets
         title: "Assets are read-only"
         message: "Only the Palace owner can approve, publish, or assign assets."
-        foreground: "#c9b78e"
+        foreground: "#555c76"
     }
 }

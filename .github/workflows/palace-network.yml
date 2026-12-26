@@ -1,0 +1,78 @@
+name: Palace network checks
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - direct/ci/**
+      - .github/workflows/palace-network.yml
+permissions:
+  contents: read
+jobs:
+  connectivity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: direct/ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install playwright install chromium
+      - run: npm test
+
+  session:
+    # Use an isolated short-lived test room. The deployment operator must
+    # authorize only its digest. No production group link belongs in CI.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[palace-pair]')
+    runs-on: ubuntu-24.04
+    outputs:
+      key: ${{ steps.generate.outputs.key }}
+      digest: ${{ steps.generate.outputs.digest }}
+    steps:
+      - id: generate
+        shell: bash
+        run: |
+          node <<'JS'
+          const {randomBytes,createHash}=require('node:crypto');
+          const key=randomBytes(32);
+          const digest=createHash('sha256').update(key).digest('hex');
+          require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT,
+            'key='+key.toString('hex')+'\ndigest='+digest+'\n');
+          JS
+  pair:
+    name: 'Palace browser ${{ matrix.os }} · ${{ needs.session.outputs.digest }}'
+    needs: session
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 13
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, nick: Ravi }
+          - { os: windows-2025, nick: Luna }
+          - { os: ubuntu-22.04, nick: Sol }
+    defaults:
+      run:
+        working-directory: direct/ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install playwright install chromium
+      - run: node pair.mjs
+        env:
+          PALACE_NICK: ${{ matrix.nick }}
+          PAIR_TOKEN: ${{ needs.session.outputs.key }}

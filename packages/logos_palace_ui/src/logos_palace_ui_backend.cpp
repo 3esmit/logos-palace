@@ -5,6 +5,17 @@
 
 #include <QByteArray>
 
+#if defined(Q_OS_LINUX)
+#include <QDBusConnection>
+#include <QDBusMessage>
+#elif defined(Q_OS_MACOS)
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreServices/CoreServices.h>
+#elif defined(Q_OS_WIN)
+#include <qt_windows.h>
+#include <shellapi.h>
+#endif
+
 #include <cstdint>
 #include <limits>
 
@@ -144,6 +155,7 @@ bool isRetryableDurableActionReceipt(const QString& receipt)
             || reason == QStringLiteral("height-before")
             || reason == QStringLiteral("height-after")
             || reason == QStringLiteral("wallet-height-raced")
+            || reason == QStringLiteral("unstable-height")
             || (reason.startsWith(QStringLiteral("account-"))
                 && isActionId(reason.mid(8)));
     }
@@ -311,6 +323,43 @@ void LogosPalaceUiBackend::onContextReady()
     }
 }
 
+QString LogosPalaceUiBackend::openDirectInvite(QString token)
+{
+    // The UI host uses QCoreApplication. Accept only the key, never an
+    // arbitrary URL from QML. Keep keys out of action receipts and logs.
+    if (token.size() != 64 || !std::all_of(token.cbegin(), token.cend(), [](QChar c) {
+            return (c >= u'0' && c <= u'9') || (c >= u'a' && c <= u'f');
+        }))
+        return QStringLiteral("rejected=direct-invite-invalid");
+
+    const auto url = QStringLiteral("https://palace-direto.adoredknoll5.chatgpt.site/#") + token;
+    bool submitted = false;
+#if defined(Q_OS_LINUX)
+    auto request = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.portal.Desktop"),
+        QStringLiteral("/org/freedesktop/portal/desktop"),
+        QStringLiteral("org.freedesktop.portal.OpenURI"),
+        QStringLiteral("OpenURI"));
+    request << QString{} << url << QVariantMap{};
+    const auto reply = QDBusConnection::sessionBus().call(request, QDBus::Block, 2500);
+    submitted = reply.type() == QDBusMessage::ReplyMessage;
+#elif defined(Q_OS_MACOS)
+    const auto bytes = url.toUtf8();
+    CFURLRef link = CFURLCreateWithBytes(kCFAllocatorDefault,
+        reinterpret_cast<const UInt8*>(bytes.constData()), bytes.size(), kCFStringEncodingUTF8, nullptr);
+    if (link) {
+        submitted = LSOpenCFURLRef(link, nullptr) == noErr;
+        CFRelease(link);
+    }
+#elif defined(Q_OS_WIN)
+    const auto native = url.toStdWString();
+    submitted = reinterpret_cast<INT_PTR>(ShellExecuteW(
+        nullptr, L"open", native.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+#endif
+    return submitted ? QStringLiteral("ok;direct-requested")
+                     : QStringLiteral("rejected=direct-browser-unavailable");
+}
+
 QString LogosPalaceUiBackend::enterRoom(QString roomId)
 {
     if (!isContextReady())
@@ -449,6 +498,60 @@ QString LogosPalaceUiBackend::say(QString text)
     const QString result = modules().palace_core.say(text);
     refreshDeliveryState();
     return rememberDeliveryReceipt(result);
+}
+
+QString LogosPalaceUiBackend::whisper(QString recipientId, QString text, QString context)
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.whisper(recipientId, text, context);
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
+}
+
+QString LogosPalaceUiBackend::createCommunityRoom(QString name, QString theme)
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.createCommunityRoom(name, theme);
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
+}
+
+QString LogosPalaceUiBackend::enterCommunityRoom(QString id)
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.enterCommunityRoom(id);
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
+}
+
+QString LogosPalaceUiBackend::leaveCommunityRoom()
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.leaveCommunityRoom();
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
+}
+
+QString LogosPalaceUiBackend::forgetCommunityRoom(QString id)
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.forgetCommunityRoom(id);
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
+}
+
+QString LogosPalaceUiBackend::setAvatarLayer(QString layer, QString pixels, bool visible)
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.setAvatarLayer(layer, pixels, visible);
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
 }
 
 QString LogosPalaceUiBackend::moveAvatar(qint64 x, qint64 y)
@@ -1997,8 +2100,10 @@ void LogosPalaceUiBackend::refreshDeliveryState()
         return;
     setDeliverySessionStatus(
         modules().palace_core.deliverySessionStatus());
+    setCommunityState(modules().palace_core.communityState());
     setParticipantProjection(
         modules().palace_core.participantProjection());
+    setPrivateMessages(modules().palace_core.privateMessages());
 }
 
 void LogosPalaceUiBackend::refreshDeliveryNodeStatus()

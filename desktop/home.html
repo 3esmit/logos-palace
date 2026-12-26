@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Palace Direto</title>
+  <link rel="stylesheet" href="home.css">
+  <script defer src="invite.js"></script>
+  <script defer src="home.js"></script>
+</head>
+<body>
+  <main>
+    <div class="brand"><img src="assets/icon.png" alt="" width="56" height="56"> Palace <span>Direto</span></div>
+    <h1>Abra seu convite</h1>
+    <p>Cole o link que recebeu e escolha um apelido na próxima tela. Quem entrar primeiro recebe o grupo e precisa manter a janela aberta.</p>
+    <form>
+      <label for="invite">Link da sala</label>
+      <input id="invite" type="url" required autofocus autocomplete="off" spellcheck="false"
+        placeholder="https://palace-direto…/#…" aria-describedby="error">
+      <div id="error" role="alert"></div>
+      <button>Abrir sala</button>
+    </form>
+    <small>Seu convite dá acesso ao grupo. Compartilhe apenas com pessoas de confiança.</small>
+  </main>
+</body>
+</html>

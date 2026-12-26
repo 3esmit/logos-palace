@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../room"
 
 ColumnLayout {
     required property Item app
@@ -10,26 +11,27 @@ ColumnLayout {
 
     Text {
         text: "Room"
-        color: "#fff2cf"
+        color: "#20243b"
         font.bold: true
         font.pixelSize: 13
     }
     Text {
         Layout.fillWidth: true
         text: app.roomTitle + (app.roomLocked ? " is locked" : " is open")
-        color: "#c9b78e"
+        color: "#555c76"
         wrapMode: Text.Wrap
         font.pixelSize: 11
     }
-    Button {
+    ClassicButton {
         objectName: "palaceAdminRoomLock"
         Layout.fillWidth: true
         text: app.roomLocked ? "Unlock room" : "Lock room"
         enabled: app.canSetRoomLock
         onClicked: app.setRoomLocked(app.roomTitle, !app.roomLocked)
     }
-    Button {
+    ClassicButton {
         objectName: "palaceAdminOpenAssets"
+        primary: true
         Layout.fillWidth: true
         text: "Open asset authoring"
         enabled: app.ready

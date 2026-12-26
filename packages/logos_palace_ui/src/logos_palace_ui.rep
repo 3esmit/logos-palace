@@ -1,6 +1,7 @@
 class LogosPalaceUi
 {
     SLOT(QString enterRoom(QString roomId))
+    SLOT(QString openDirectInvite(QString token))
     SLOT(QString previewSpot(QString spotId))
     SLOT(QString useSpot(QString spotId))
     SLOT(QString reconcileSpot())
@@ -8,6 +9,12 @@ class LogosPalaceUi
     SLOT(QString startDelivery(QString nodeConfig))
     SLOT(QString subscribeRoom(QString networkId, QString palaceId, QString roomId, qint64 roomEpoch))
     SLOT(QString say(QString text))
+    SLOT(QString whisper(QString recipientId, QString text, QString context))
+    SLOT(QString createCommunityRoom(QString name, QString theme))
+    SLOT(QString enterCommunityRoom(QString id))
+    SLOT(QString leaveCommunityRoom())
+    SLOT(QString forgetCommunityRoom(QString id))
+    SLOT(QString setAvatarLayer(QString layer, QString pixels, bool visible))
     SLOT(QString moveAvatar(qint64 x, qint64 y))
     SLOT(QString wearProp(QString propId))
     SLOT(QString removeProp(QString propId))
@@ -90,6 +97,8 @@ class LogosPalaceUi
     PROP(QString palaceRegistrationWorkflowStatus="state=idle;action=none;registration=none" READONLY)
     PROP(QString onboardingWorkflowStatus="state=idle" READONLY)
     PROP(QString participantProjection="[]" READONLY)
+    PROP(QString communityState="{}" READONLY)
+    PROP(QString privateMessages="{}" READONLY)
     PROP(QString deliveryNodeStatus="{\"success\":false,\"reason\":\"node-not-created\"}" READONLY)
     PROP(QString lastActionReceipt="" READONLY)
 }

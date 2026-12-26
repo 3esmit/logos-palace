@@ -14,7 +14,7 @@
   },
   "dependencies": ["palace_vm", "lez_core", "delivery_module", "storage_module"],
   "nix": {
-    "packages": { "build": [], "runtime": [] },
+    "packages": { "build": ["pkg-config"], "runtime": ["libsodium"] },
     "external_libraries": [],
     "cmake": {
       "find_packages": [],

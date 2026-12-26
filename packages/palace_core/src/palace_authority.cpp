@@ -237,6 +237,20 @@ const std::string& AuthorityProjection::entryRoomId() const
     return m_hasSnapshot ? m_snapshot.entryRoomId : kEmpty;
 }
 
+std::string AuthorityProjection::roomIdForAlias(const std::string& alias) const
+{
+    // The MVP materializer preserves root.roomIds order. The verified room
+    // manifests require the first of exactly two rooms to be the entry.
+    if (!m_hasSnapshot || m_snapshot.rooms.size() != 2U
+        || m_snapshot.rooms.front().roomId != m_snapshot.entryRoomId)
+        return {};
+    if (alias == "atrium")
+        return m_snapshot.rooms.front().roomId;
+    if (alias == "lounge")
+        return m_snapshot.rooms.back().roomId;
+    return {};
+}
+
 std::int64_t AuthorityProjection::roomEpoch(
     const std::string& roomId) const
 {

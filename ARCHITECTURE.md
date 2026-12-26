@@ -159,6 +159,96 @@ signature. Replay state advances only after full validation.
 Delivery remains low-latency transport, not canonical authority or durable
 history.
 
+### Room interaction and recovery
+
+During automatic refresh, Core derives the current topic from the displayed
+room's verified record in the ordered two-room manifest. Presence, speech,
+motion, props and participant reads check the Palace, room ID and revision.
+A switch clears the observed participants and incoming reorder buffer. It
+retains the local sender's sequence across rooms and through the existing
+restart record. A new signed presence announcement lets peers that stayed
+in the old room accept the returning sender's higher sequence. A missed
+announcement can delay convergence until the next refresh.
+
+The [public conversation controls](PALACE_EXPERIENCE.md) use standard public v1 speech.
+After validation, Core interprets exact face commands and a limited drawing
+grammar. A stroke uses `/draw pen 2 5 010020999999`, for example. The mode
+is `pen` or `fill`, followed by a color index from 0 to 7, a width of 2, 5 or 9
+and at most 40 consecutive six-digit points. Each coordinate uses three
+decimal digits on the fitted image. Fills require three points. Core accepts
+undo and clear only for the authenticated sender's own strokes.
+
+Live projections retain up to eight unexpired speech events and sixteen
+strokes per present participant. The UI renders up to 512 strokes in local
+observation order. These limits bound the live view. Loss and different
+arrival orders can produce different views across peers. The existing
+outbox still handles signed messages awaiting delivery.
+
+The optional audio player loads locally on opt-in. It synthesizes four
+fixed effects in memory with Qt Multimedia. Only a short allowlisted word
+in new public speech selects an effect. Remote text cannot specify media
+bytes, a URL, a local path, the volume or the playback duration. Muted
+senders and repeated messages are filtered before playback. The player
+accepts at most one incoming cue every 1.4 seconds and ignores messages
+more than six seconds old or more than two seconds ahead of the local clock.
+
+### Community rooms and personal artwork
+
+Atrium and Lounge remain the verified LEZ roots. Within either parent, a
+registered user can sign a room descriptor. The signed bytes use a distinct
+domain and length-prefixed network, Palace, parent ID, creator ID, key epoch,
+theme and UTF-8 name. Their SHA-256 digest identifies the room. The creator's
+signature travels with every visitor's signed presence and with the
+`palace-room:` code. Core checks the binding, signature, parent and bans
+before accepting the descriptor. Anyone can relay it. Entering still
+requires an unlocked parent and the existing registered identity.
+
+A v1 presence with only a name retains its original encoding. An extended
+hello starts with a unit separator and `LP2`, carries four optional 16 × 16
+pixel strings, a visibility mask and an optional signed descriptor. The
+limit is 1,792 bytes. A pixel is one hexadecimal palette index. Zero is
+transparent. Published layers, even hidden ones, are public. No unverified
+file or URL can supply these pixels. The verified Storage prop remains
+independently governed by the Palace asset assignment.
+
+With a verified prop catalog, Core sends an `LP3` hello. After the name,
+a sequence of unit-separated prop IDs ends with an empty field. The
+remaining fields follow LP2. Each receiver replaces that sender's worn
+set with the locally verified, unbanned subset. An empty set repairs
+missed removals. Legacy hellos leave the set alone. An oversized snapshot
+falls back to the legacy format. The worn set lives only in the session.
+Upgrade participants together because older clients reject LP3.
+
+Presence is a signed sequence checkpoint. An upgraded peer filters the
+roster by the last verified membership and drops old speech, motion and
+strokes on membership changes. The same Delivery topic carries all public
+traffic in a parent. This is a presentation boundary. Discovery requires
+an occupied room, a local bookmark or a signed code, with no central
+directory. Core stores up to 128 signed bookmarks per parent and the
+account's current artwork in an atomic local `social-v1` snapshot. These
+records never create LEZ transitions or override current authority.
+
+### Private messages
+
+Whisper uses an additional Delivery kind. Core looks up the present
+recipient's authenticated key and uses libsodium's Ed25519 conversion APIs
+and `crypto_box_easy` with a fresh random nonce. The encrypted body includes
+a digest of the routing and signed envelope fields, the current community
+ID and up to 280 bytes of text. Core signs the whole envelope with the
+existing Delivery identity. All peers process its sequence. Only the
+sender and recipient project the decrypted body, using a separate scoped
+Qt property. Whispers never trigger public speech commands, drawing, sound
+or a fallback public send.
+
+The route exposes endpoint IDs and key epochs, parent topic, timing and
+approximate length. Static identity keys provide no forward secrecy. The
+local host and the two clients remain trusted with plaintext. The inbox
+retains up to 64 encrypted packets, with a five-minute lifetime. Pending
+encrypted outbox entries may survive restart. Core persists no private
+conversation history. The personal room code and Whisper features require
+updated peers. Older clients may drop the new packets and need another
+compatible presence announcement to resynchronize.
+
 ## Storage path
 
 The MVP catalog is a bounded typed graph rooted at a Palace manifest. It

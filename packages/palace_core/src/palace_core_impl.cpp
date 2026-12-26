@@ -33,6 +33,7 @@
 #include "palace_lez_intent.h"
 #include "palace_lez_release_lock.h"
 #include "palace_sha256.h"
+#include "palace_social_store.h"
 #include "palace_storage_cid.h"
 #include "palace_vm_finalized_replay.h"
 
@@ -4498,18 +4499,19 @@ std::string PalaceCoreImpl::startDelivery(const std::string& nodeConfig)
                 std::memory_order_acquire)) {
             return "rejected=delivery-room-transition-recovery";
         }
+        // Automatic startup also runs while already online. Refresh the
+        // current room's epoch without silently moving chat back to Atrium.
+        const std::string roomId = m_deliveryAuthority.roomIdForAlias(
+            m_projection.currentRoomId());
+        const std::int64_t roomEpoch = m_deliveryAuthority.roomEpoch(roomId);
+        if (roomId.empty() || roomEpoch < 0)
+            return "rejected=delivery-session-config";
         if (m_deliverySession->hasConfiguration()) {
             if (m_deliverySession->configuration().senderUserId
                 != selectedProfile) {
                 return "rejected=delivery-profile-does-not-match-restart-state";
             }
 
-            const std::string roomId =
-                m_deliveryAuthority.entryRoomId();
-            const std::int64_t roomEpoch =
-                m_deliveryAuthority.roomEpoch(roomId);
-            if (roomId.empty() || roomEpoch < 0)
-                return "rejected=delivery-session-config";
             const palace::DeliverySessionConfigV1& current =
                 m_deliverySession->configuration();
             if (current.networkId != lezProfile->network.networkId
@@ -4528,10 +4530,8 @@ std::string PalaceCoreImpl::startDelivery(const std::string& nodeConfig)
                 persistDeliverySessionLocked();
             }
         } else {
-            std::string roomId;
-            std::int64_t roomEpoch = -1;
-            roomId = m_deliveryAuthority.entryRoomId();
-            roomEpoch = m_deliveryAuthority.roomEpoch(roomId);
+            if (m_deliveryAuthority.isRoomLocked(roomId))
+                return "rejected=delivery-room-locked";
             palace::DeliverySessionConfigV1 config;
             config.networkId =
                 lezProfile->network.networkId;
@@ -4541,7 +4541,7 @@ std::string PalaceCoreImpl::startDelivery(const std::string& nodeConfig)
             config.senderUserId = selectedProfile;
             config.senderKeyEpoch =
                 m_deliveryIdentity.deliveryKeyEpoch();
-            if (roomEpoch < 0 || !m_deliverySession->configure(config))
+            if (!m_deliverySession->configure(config))
                 return "rejected=delivery-session-config";
             persistDeliverySessionLocked();
         }
@@ -4686,6 +4686,222 @@ std::string PalaceCoreImpl::deliverySessionStatus()
             ? std::string("none") : m_deliveryProfile);
 }
 
+palace::DeliveryPolicy PalaceCoreImpl::socialScopeLocked()
+{
+    const auto& config = m_deliverySession->configuration();
+    palace::DeliveryPolicy scope;
+    scope.networkId = config.networkId;
+    scope.palaceId = config.palaceId;
+    scope.roomId = config.roomId;
+    scope.authority = &m_deliveryAuthority;
+    const auto account = palace::crypto::sha256Hex(config.networkId + "\n"
+        + config.palaceId + "\n" + config.senderUserId);
+    if (m_socialAccount != account || m_socialParent != config.roomId) {
+        m_socialAccount = account;
+        m_socialParent = config.roomId;
+        m_socialSaveFailed = false;
+        m_socialPresence = {};
+        m_savedRooms.clear();
+        m_unverifiedRooms.clear();
+        const auto data = palace::SocialStore(persistenceRoot()).load(account, config.roomId);
+        palace::AvatarLayers::decode(data.avatar, m_socialPresence.avatar);
+        for (const auto& descriptor : data.rooms) {
+            palace::CommunityRoom room;
+            if (palace::CommunityRoom::decode(descriptor, scope, room))
+                m_unverifiedRooms.emplace(room.id, room);
+        }
+    }
+    // Authority may still be catching up with the creator's registration.
+    // Preserve unavailable bookmarks but never trust their metadata.
+    for (auto it = m_savedRooms.begin(); it != m_savedRooms.end();) {
+        const auto& room = it->second;
+        if (m_deliveryAuthority.isUserBanned(room.ownerId, config.roomId)
+            || m_deliveryAuthority.deliveryKeyFor(room.ownerId, room.keyEpoch).empty()) {
+            m_unverifiedRooms.insert(m_savedRooms.extract(it++));
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = m_unverifiedRooms.begin(); it != m_unverifiedRooms.end();) {
+        if (it->second.verified(scope, m_deliveryVerifier))
+            m_savedRooms.insert(m_unverifiedRooms.extract(it++));
+        else
+            ++it;
+    }
+    if (!m_socialPresence.room.id.empty() && !m_savedRooms.count(m_socialPresence.room.id)) {
+        m_socialPresence.room = {};
+        m_deliveryPresenceRefreshAt = 0;
+    }
+    m_socialPresence.displayName = m_deliveryDisplayName;
+    return scope;
+}
+
+bool PalaceCoreImpl::saveSocialLocked()
+{
+    palace::SocialBookmarks data;
+    data.avatar = m_socialPresence.avatar.encode();
+    for (const auto& entry : m_savedRooms)
+        data.rooms.push_back(entry.second.encode());
+    for (const auto& entry : m_unverifiedRooms)
+        data.rooms.push_back(entry.second.encode());
+    m_socialSaveFailed = !palace::SocialStore(persistenceRoot()).save(
+        m_socialAccount, m_socialParent, data);
+    return !m_socialSaveFailed;
+}
+
+std::string PalaceCoreImpl::communityState()
+{
+    drainDeliveryEvents();
+    std::lock_guard<std::mutex> lock(m_deliveryMutex);
+    if (!m_roomTransitionHealthy.load(std::memory_order_acquire) || !m_lezAuthorityReady
+        || !m_deliverySession || !m_deliverySession->hasConfiguration()
+        || !m_deliverySession->matchesRoomAlias(m_projection.currentRoomId()))
+        return "{}";
+    const auto& config = m_deliverySession->configuration();
+    socialScopeLocked();
+    const auto now = deliveryNowSeconds();
+    auto rooms = m_savedRooms;
+    std::map<std::string, int> counts;
+    for (const auto& peer : m_deliverySession->participantSnapshot()) {
+        const auto& room = peer.community;
+        if (!peer.present || peer.presenceExpiresAt < now || room.id.empty())
+            continue;
+        rooms.emplace(room.id, room);
+        ++counts[room.id];
+    }
+    QJsonArray entries;
+    for (const auto& entry : rooms) {
+        const auto& room = entry.second;
+        QJsonObject item;
+        item.insert(QStringLiteral("id"), QString::fromStdString(room.id));
+        item.insert(QStringLiteral("ownerId"), QString::fromStdString(room.ownerId));
+        item.insert(QStringLiteral("name"), QString::fromStdString(room.name));
+        item.insert(QStringLiteral("theme"), QString::fromStdString(room.theme));
+        item.insert(QStringLiteral("count"), counts[room.id]);
+        item.insert(QStringLiteral("saved"), m_savedRooms.count(room.id) != 0);
+        entries.append(item);
+    }
+    // Keep a way to reclaim slots when a creator's key disappears. Do
+    // not surface any unverified name, theme, owner or invitation.
+    for (const auto& entry : m_unverifiedRooms) {
+        if (rooms.count(entry.first))
+            continue;
+        QJsonObject item;
+        item.insert(QStringLiteral("id"), QString::fromStdString(entry.first));
+        item.insert(QStringLiteral("saved"), true);
+        item.insert(QStringLiteral("unavailable"), true);
+        entries.append(item);
+    }
+    QJsonObject state;
+    state.insert(QStringLiteral("palaceId"), QString::fromStdString(config.palaceId));
+    state.insert(QStringLiteral("userId"), QString::fromStdString(config.senderUserId));
+    state.insert(QStringLiteral("room"), QString::fromStdString(m_projection.currentRoomId()));
+    state.insert(QStringLiteral("binding"), QString::fromStdString(
+        palace::deriveRoomTopic(config.networkId, config.palaceId, config.roomId, config.roomEpoch)
+        + "@" + std::to_string(config.senderKeyEpoch)));
+    state.insert(QStringLiteral("active"), QString::fromStdString(m_socialPresence.room.id));
+    state.insert(QStringLiteral("invite"), QString::fromStdString(m_socialPresence.room.invite()));
+    state.insert(QStringLiteral("saveFailed"), m_socialSaveFailed);
+    state.insert(QStringLiteral("rooms"), entries);
+    return QJsonDocument(state).toJson(QJsonDocument::Compact).toStdString();
+}
+
+std::string PalaceCoreImpl::privateMessages()
+{
+    drainDeliveryEvents();
+    std::lock_guard<std::mutex> lock(m_deliveryMutex);
+    if (!m_roomTransitionHealthy.load(std::memory_order_acquire) || !m_lezAuthorityReady
+        || !m_deliverySession || !m_deliverySession->hasConfiguration()
+        || !m_deliverySession->matchesRoomAlias(m_projection.currentRoomId()))
+        return "{}";
+    const auto& config = m_deliverySession->configuration();
+    socialScopeLocked();
+    QJsonArray entries;
+    for (const auto& message : m_deliverySession->privateInbox(m_deliveryIdentity, deliveryNowSeconds())) {
+        if (message.context != m_socialPresence.room.id)
+            continue;
+        QJsonObject item;
+        item.insert(QStringLiteral("id"), QString::fromStdString(message.id));
+        item.insert(QStringLiteral("senderId"), QString::fromStdString(message.senderId));
+        item.insert(QStringLiteral("recipientId"), QString::fromStdString(message.recipientId));
+        item.insert(QStringLiteral("text"), QString::fromStdString(message.text));
+        item.insert(QStringLiteral("createdAt"), static_cast<qint64>(message.createdAt));
+        entries.append(item);
+    }
+    QJsonObject state;
+    state.insert(QStringLiteral("palaceId"), QString::fromStdString(config.palaceId));
+    state.insert(QStringLiteral("userId"), QString::fromStdString(config.senderUserId));
+    state.insert(QStringLiteral("room"), QString::fromStdString(m_projection.currentRoomId()));
+    state.insert(QStringLiteral("binding"), QString::fromStdString(
+        palace::deriveRoomTopic(config.networkId, config.palaceId, config.roomId, config.roomEpoch)
+        + "@" + std::to_string(config.senderKeyEpoch)));
+    state.insert(QStringLiteral("context"), QString::fromStdString(m_socialPresence.room.id));
+    state.insert(QStringLiteral("messages"), entries);
+    return QJsonDocument(state).toJson(QJsonDocument::Compact).toStdString();
+}
+
+std::string PalaceCoreImpl::createCommunityRoom(const std::string& name, const std::string& theme)
+{
+    return announceDeliveryPresence(PresenceChange::Create, name, theme);
+}
+
+std::string PalaceCoreImpl::enterCommunityRoom(const std::string& id)
+{
+    return announceDeliveryPresence(PresenceChange::Enter, id);
+}
+
+std::string PalaceCoreImpl::leaveCommunityRoom()
+{
+    return announceDeliveryPresence(PresenceChange::Leave);
+}
+
+std::string PalaceCoreImpl::forgetCommunityRoom(const std::string& id)
+{
+    std::lock_guard<std::mutex> lock(m_deliveryMutex);
+    if (!m_roomTransitionHealthy.load(std::memory_order_acquire)
+        || !m_lezAuthorityReady || !m_deliverySession || !m_deliverySession->hasConfiguration()
+        || !m_deliverySession->matchesRoomAlias(m_projection.currentRoomId()))
+        return "rejected=delivery-room-mismatch";
+    socialScopeLocked();
+    auto& bookmarks = m_savedRooms.count(id) ? m_savedRooms : m_unverifiedRooms;
+    if (id == m_socialPresence.room.id || !bookmarks.count(id))
+        return "rejected=community-room-unavailable";
+    auto saved = bookmarks.extract(id);
+    if (!saveSocialLocked()) {
+        bookmarks.insert(std::move(saved));
+        return "rejected=community-store-failed";
+    }
+    return "ok;community=forgotten";
+}
+
+std::string PalaceCoreImpl::setAvatarLayer(
+    const std::string& layer, const std::string& pixels, bool visible)
+{
+    return announceDeliveryPresence(PresenceChange::Layer, layer, pixels, visible);
+}
+
+std::string PalaceCoreImpl::whisper(
+    const std::string& recipientId, const std::string& text, const std::string& context)
+{
+    return publishDelivery(palace::DeliveryKind::Whisper, text, 300, recipientId, context);
+}
+
+// Delivery need not loop back the sender's own packets. Feed the exact
+// signed bytes through ordinary ingress without crediting a network receipt.
+void PalaceCoreImpl::projectPublicationLocked(
+    const palace::DeliverySessionTransition& publication, std::int64_t now)
+{
+    for (const auto& command : publication.commands) {
+        if (command.kind != palace::DeliverySessionCommandKind::SendMessage)
+            continue;
+        const auto projected = m_deliverySession->receive(
+            command.contentTopic, command.payload, now, m_deliveryVerifier);
+        if (projected.accepted)
+            m_deliveryLocalEchoes.remember(command,
+                m_deliverySession->outboxStatus(command.requestId).expiresAt);
+    }
+}
+
 std::string PalaceCoreImpl::participantProjection()
 {
     drainDeliveryEvents();
@@ -4698,9 +4914,31 @@ std::string PalaceCoreImpl::participantProjection()
             m_deliverySession->expireTransient(
                 deliveryNowSeconds());
         }
+        const auto& config = m_deliverySession->configuration();
+        const auto& alias = m_projection.currentRoomId();
+        if (!m_lezAuthorityReady || !m_roomTransitionHealthy.load(std::memory_order_acquire)
+            || !m_deliverySession->matchesRoomAlias(alias))
+            return "[]";
+        socialScopeLocked();
         for (const palace::DeliveryParticipantProjectionV1& participant
              : m_deliverySession->participantSnapshot()) {
+            if (participant.community.id != m_socialPresence.room.id)
+                continue;
             QJsonObject object;
+            object.insert(QStringLiteral("communityId"), QString::fromStdString(participant.community.id));
+            QJsonObject avatarLayers;
+            QJsonArray hiddenLayers;
+            for (unsigned i = 0; i < palace::kAvatarLayers.size(); ++i) {
+                const auto layer = QString::fromLatin1(palace::kAvatarLayers[i]);
+                if (!participant.avatar.pixels[i].empty())
+                    avatarLayers.insert(layer, QString::fromStdString(participant.avatar.pixels[i]));
+                if (participant.avatar.hidden & (1U << i))
+                    hiddenLayers.append(layer);
+            }
+            object.insert(QStringLiteral("avatarLayers"), avatarLayers);
+            object.insert(QStringLiteral("hiddenLayers"), hiddenLayers);
+            object.insert(QStringLiteral("room"), QString::fromStdString(alias));
+            object.insert(QStringLiteral("palaceId"), QString::fromStdString(config.palaceId));
             object.insert(
                 QStringLiteral("userId"),
                 QString::fromStdString(participant.userId));
@@ -4722,6 +4960,30 @@ std::string PalaceCoreImpl::participantProjection()
             object.insert(
                 QStringLiteral("speech"),
                 QString::fromStdString(participant.speech));
+            object.insert(QStringLiteral("face"), QString::fromStdString(participant.face));
+            object.insert(QStringLiteral("faceColor"), QString::fromStdString(participant.faceColor));
+            object.insert(QStringLiteral("speechId"), QString::fromStdString(participant.speechId));
+            QJsonArray recentSpeech;
+            for (const auto& speech : participant.recentSpeech) {
+                QJsonObject entry;
+                entry.insert(QStringLiteral("id"), QString::fromStdString(speech.id));
+                entry.insert(QStringLiteral("text"), QString::fromStdString(speech.text));
+                entry.insert(QStringLiteral("order"), static_cast<qint64>(speech.order));
+                entry.insert(QStringLiteral("createdAt"), static_cast<qint64>(speech.createdAt));
+                recentSpeech.append(entry);
+            }
+            object.insert(QStringLiteral("recentSpeech"), recentSpeech);
+            QJsonArray drawings;
+            for (const auto& stroke : participant.drawings) {
+                QJsonObject entry;
+                entry.insert(QStringLiteral("mode"), QString::fromStdString(stroke.mode));
+                entry.insert(QStringLiteral("color"), stroke.color);
+                entry.insert(QStringLiteral("width"), stroke.width);
+                entry.insert(QStringLiteral("points"), QString::fromStdString(stroke.points));
+                entry.insert(QStringLiteral("order"), static_cast<qint64>(stroke.order));
+                drawings.append(entry);
+            }
+            object.insert(QStringLiteral("drawings"), drawings);
             QJsonArray props;
             for (const std::string& propId : participant.propIds)
                 props.append(QString::fromStdString(propId));
@@ -5255,13 +5517,19 @@ void PalaceCoreImpl::deliveryMessageReceived(
         || !m_deliverySession) {
         return;
     }
+    const auto now = deliveryNowSeconds();
     const palace::DeliverySessionReceive received =
         m_deliverySession->receive(
-            contentTopic, payload, deliveryNowSeconds(),
+            contentTopic, payload, now,
             m_deliveryVerifier);
     if (received.accepted) {
         incrementSaturated(m_deliveryAcceptedMessageCount);
         persistDeliverySessionLocked();
+    } else if (received.reason == "duplicate-or-replayed-sequence"
+               && m_deliveryLocalEchoes.take(contentTopic, payload, now)) {
+        // Ingress verified scope, authority, expiry and signature first.
+        // Only this first exact loopback counts as a native receipt.
+        incrementSaturated(m_deliveryAcceptedMessageCount);
     } else {
         incrementSaturated(m_deliveryRejectedMessageCount);
         std::uint64_t& count = m_deliveryRejectionCounts[
@@ -5346,8 +5614,11 @@ void PalaceCoreImpl::flushDeliveryOutbox()
     executeDeliveryCommands(commands, generation);
 }
 
-std::string PalaceCoreImpl::announceDeliveryPresence()
+std::string PalaceCoreImpl::announceDeliveryPresence(
+    PresenceChange change, const std::string& key, const std::string& value, bool visible)
 {
+    if (change != PresenceChange::Refresh)
+        drainDeliveryEvents();
     if (!m_roomTransitionHealthy.load(
             std::memory_order_acquire)) {
         return "rejected=delivery-room-transition-recovery";
@@ -5365,21 +5636,70 @@ std::string PalaceCoreImpl::announceDeliveryPresence()
         if (!m_deliverySession || m_deliveryProfile.empty()
             || m_deliverySigner == nullptr)
             return "rejected=delivery-session-not-configured";
+        if (!m_deliverySession->matchesRoomAlias(m_projection.currentRoomId()))
+            return "rejected=delivery-room-mismatch";
+        if (!m_lezAuthorityReady || (change != PresenceChange::Refresh
+            && m_deliverySession->state() != palace::DeliverySessionState::Online))
+            return "rejected=delivery-session-not-online";
+        const auto scope = socialScopeLocked();
+        const auto& config = m_deliverySession->configuration();
+        auto profile = m_socialPresence;
+        const std::int64_t now = deliveryNowSeconds();
+        if (change == PresenceChange::Layer) {
+            if (!profile.avatar.set(key, value, visible))
+                return "rejected=invalid-avatar-layer";
+        } else if (change == PresenceChange::Leave) {
+            profile.room = {};
+        } else if (change == PresenceChange::Create || change == PresenceChange::Enter) {
+            if (m_deliveryAuthority.isRoomLocked(config.roomId))
+                return "rejected=parent-locked";
+            if (change == PresenceChange::Create) {
+                profile.room = palace::CommunityRoom::create(
+                    scope, config.senderUserId, config.senderKeyEpoch, key, value, *m_deliverySigner);
+            } else if (key.rfind("palace-room:", 0) == 0) {
+                profile.room = palace::CommunityRoom::fromInvite(key, scope, m_deliveryVerifier);
+            } else {
+                profile.room = {};
+                const auto saved = m_savedRooms.find(key);
+                if (saved != m_savedRooms.end())
+                    profile.room = saved->second;
+                else {
+                    for (const auto& peer : m_deliverySession->participantSnapshot()) {
+                        if (peer.present && peer.presenceExpiresAt >= now && peer.community.id == key) {
+                            profile.room = peer.community;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!profile.room.verified(scope, m_deliveryVerifier))
+                return "rejected=community-room-unavailable";
+            if (!m_savedRooms.count(profile.room.id) && !m_unverifiedRooms.count(profile.room.id)
+                && m_savedRooms.size() + m_unverifiedRooms.size() >= 128)
+                return "rejected=community-book-full";
+        }
         requestId = nextDeliveryRequestIdLocked("presence");
         if (requestId.empty())
             return "rejected=delivery-request-id-exhausted";
-        const std::int64_t now = deliveryNowSeconds();
         const palace::DeliverySessionTransition published =
             m_deliverySession->publish(
                 requestId,
                 palace::DeliveryKind::PresenceHello,
-                m_deliveryDisplayName,
+                m_deliverySession->encodePresence(profile),
                 now,
                 120,
                 *m_deliverySigner,
                 m_deliveryVerifier);
         if (!published.accepted)
             return "rejected=delivery-publish;" + published.reason;
+        projectPublicationLocked(published, now);
+        m_socialPresence = std::move(profile);
+        if (change == PresenceChange::Create || change == PresenceChange::Enter) {
+            m_unverifiedRooms.erase(m_socialPresence.room.id);
+            m_savedRooms[m_socialPresence.room.id] = m_socialPresence.room;
+        }
+        if (change != PresenceChange::Refresh || m_socialSaveFailed)
+            saveSocialLocked();
         m_deliveryPresenceRefreshAt = now + 60;
         persistDeliverySessionLocked();
         commands = published.commands;
@@ -5416,7 +5736,8 @@ void PalaceCoreImpl::refreshDeliveryPresenceIfDue()
 std::string PalaceCoreImpl::publishDelivery(
     palace::DeliveryKind kind,
     const std::string& payload,
-    std::int64_t lifetimeSeconds)
+    std::int64_t lifetimeSeconds,
+    const std::string& recipientId, const std::string& context)
 {
     if (!m_roomTransitionHealthy.load(
             std::memory_order_acquire)) {
@@ -5443,21 +5764,33 @@ std::string PalaceCoreImpl::publishDelivery(
             || m_deliveryAuthority.palaceId().empty()) {
             return "rejected=delivery-authority-unavailable";
         }
+        if (!m_deliverySession->matchesRoomAlias(m_projection.currentRoomId()))
+            return "rejected=delivery-room-mismatch";
         requestId = nextDeliveryRequestIdLocked("live");
         if (requestId.empty())
             return "rejected=delivery-request-id-exhausted";
         const std::int64_t now = deliveryNowSeconds();
-        const palace::DeliverySessionTransition published =
-            m_deliverySession->publish(
-                requestId,
-                kind,
-                payload,
-                now,
-                lifetimeSeconds,
-                *m_deliverySigner,
-                m_deliveryVerifier);
+        palace::DeliverySessionTransition published;
+        if (kind == palace::DeliveryKind::Whisper) {
+            socialScopeLocked();
+            if (m_deliverySession->state() != palace::DeliverySessionState::Online
+                || context != m_socialPresence.room.id)
+                return "rejected=whisper-room-unavailable";
+            const auto people = m_deliverySession->participantSnapshot();
+            if (std::none_of(people.begin(), people.end(), [&](const auto& peer) {
+                    return peer.userId == recipientId && peer.community.id == context;
+                }))
+                return "rejected=whisper-recipient-unavailable";
+            published = m_deliverySession->publishWhisper(
+                requestId, recipientId, payload, context, now, lifetimeSeconds,
+                m_deliveryIdentity, m_deliveryVerifier);
+        } else {
+            published = m_deliverySession->publish(
+                requestId, kind, payload, now, lifetimeSeconds, *m_deliverySigner, m_deliveryVerifier);
+        }
         if (!published.accepted)
             return "rejected=delivery-publish;" + published.reason;
+        projectPublicationLocked(published, now);
         persistDeliverySessionLocked();
         commands = published.commands;
         reason = published.reason;

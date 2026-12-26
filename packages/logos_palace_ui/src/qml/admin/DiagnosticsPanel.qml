@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../room"
 import "../components"
 
 ColumnLayout {
@@ -20,22 +21,23 @@ ColumnLayout {
 
     Text {
         text: "Diagnostics"
-        color: "#fff2cf"
+        color: "#20243b"
         font.bold: true
         font.pixelSize: 13
     }
     Text {
         Layout.fillWidth: true
+        textFormat: Text.PlainText
         text: "LEZ: " + app.lezState
             + "\nStorage: " + app.storageStatus
-            + "\nDelivery: " + app.deliverySessionStatus
+            + "\nDelivery: " + app.deliveryStatus
             + "\nRecovery: " + app.syncHealth
-        color: "#c9b78e"
+        color: "#555c76"
         elide: Text.ElideRight
         wrapMode: Text.Wrap
         font.pixelSize: 9
     }
-    Button {
+    ClassicButton {
         objectName: "palaceDiagnosticsToggleRawAssets"
         Layout.fillWidth: true
         text: rawAssetDetailsOpen
@@ -47,12 +49,13 @@ ColumnLayout {
         objectName: "palaceDiagnosticsRawAssets"
         Layout.fillWidth: true
         visible: diagnostics.rawAssetDetailsOpen
+        textFormat: Text.PlainText
         text: "Asset records: " + app.assetAuthoringState
-        color: "#c9b78e"
+        color: "#555c76"
         wrapMode: Text.Wrap
         font.pixelSize: 8
     }
-    Button {
+    ClassicButton {
         objectName: "palaceAdminVerifyStorageRetention"
         Layout.fillWidth: true
         text: "Verify retained content"
@@ -62,7 +65,7 @@ ColumnLayout {
     Text {
         Layout.fillWidth: true
         text: "Missing-content check"
-        color: "#c9b78e"
+        color: "#555c76"
         font.pixelSize: 10
     }
     TextField {
@@ -115,7 +118,7 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
-        Button {
+        ClassicButton {
             objectName: "palaceStorageDiagnosticStatus"
             Layout.fillWidth: true
             text: "Check missing object"
@@ -123,7 +126,7 @@ ColumnLayout {
             onClicked: app.storageAssetStatus(
                 diagnostics.diagnosticDerivativeCid)
         }
-        Button {
+        ClassicButton {
             objectName: "palaceStorageDiagnosticFetch"
             Layout.fillWidth: true
             text: "Fetch missing object"

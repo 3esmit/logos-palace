@@ -136,6 +136,19 @@ test("loads bounded unique media fixtures with manifest-derived selection paths"
   assert.equal(JSON.stringify(result).includes(inputs.root), false);
 });
 
+test("prop anchors must be pixel coordinates inside the image", async () => {
+  for (const [axis, index] of [["anchorX", 0], ["anchorY", 1]]) {
+    const inputs = await syntheticInputs();
+    const prop = inputs.manifest.assets.at(-1);
+    prop.assignment[axis] = prop.outputDimensions[index];
+    await writeFile(inputs.manifestPath, JSON.stringify(inputs.manifest));
+    await assert.rejects(loadGate3AssetInputs({
+      manifestPath: inputs.manifestPath,
+      inputRoot: inputs.root,
+    }), /prop assignment is invalid/);
+  }
+});
+
 test("accepts background-only operator input", async () => {
   const inputs = await syntheticInputs({ includeProp: false });
   const result = await loadGate3AssetInputs({

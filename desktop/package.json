@@ -1,0 +1,36 @@
+{
+  "name": "palace-direto",
+  "version": "0.2.0",
+  "description": "Cliente de conversas por convite do Palace Direto",
+  "homepage": "https://github.com/3esmit/logos-palace",
+  "author": "Logos Palace contributors <noreply@users.noreply.github.com>",
+  "license": "MIT",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test.cjs",
+    "smoke": "electron smoke.cjs",
+    "package": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "org.logos.palace.direct",
+    "productName": "Palace Direto",
+    "artifactName": "Palace-Direto-${version}-${os}-${arch}.${ext}",
+    "icon": "assets/icon.png",
+    "files": ["main.cjs","invite.js","home.html","home.css","home.js","assets/icon.png","LICENSE"],
+    "asar": true,
+    "publish": null,
+    "linux": {
+      "category": "Network",
+      "target": ["AppImage", "deb"]
+    },
+    "win": {"target": ["nsis"]},
+    "nsis": {"oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true},
+    "mac": {"target": ["dmg"], "category": "public.app-category.social-networking", "identity": "-"}
+  }
+}

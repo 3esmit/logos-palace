@@ -7,7 +7,13 @@ ColumnLayout {
 
     required property Item app
 
-    spacing: 9
+    Layout.fillWidth: true
+    spacing: 8
+
+    readonly property bool manualJoin: app.onboardingMode === "join"
+        && app.onboardingInvitation.trim().length === 0 && manual.checked
+
+    function resetJoinMode() { manual.checked = false }
 
     function focusPassword() {
         onboardingPasswordInput.forceActiveFocus()
@@ -21,12 +27,12 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: details.app.onboardingMode !== "choose"
         text: "LEZ password"
-        color: "#2b2016"
-        font.bold: true
-        font.pixelSize: 12
+        color: "#20243b"
+        font.weight: Font.DemiBold
+        font.pixelSize: 13
     }
 
-    TextField {
+    OnboardingInput {
         id: onboardingPasswordInput
         objectName: "palaceOnboardingLezPassword"
         Layout.fillWidth: true
@@ -51,12 +57,12 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: details.app.onboardingMode !== "choose"
         text: "Display name"
-        color: "#2b2016"
-        font.bold: true
-        font.pixelSize: 12
+        color: "#20243b"
+        font.weight: Font.DemiBold
+        font.pixelSize: 13
     }
 
-    TextField {
+    OnboardingInput {
         id: onboardingDisplayNameInput
         objectName: "palaceOnboardingDisplayName"
         Layout.fillWidth: true
@@ -74,17 +80,35 @@ ColumnLayout {
         }
     }
 
-    Text {
-        visible: details.app.onboardingMode === "recover"
-            || (details.app.onboardingMode === "join"
-                && details.app.onboardingInvitation.trim().length === 0)
-        text: "Palace address"
-        color: "#2b2016"
-        font.bold: true
-        font.pixelSize: 12
+    CheckBox {
+        id: manual
+        objectName: "palaceManualJoin"
+        text: "Enter connection details manually"
+        font.pixelSize: 13
+        palette.windowText: "#20243b"
+        palette.highlight: "#5646d9"
+        visible: details.app.onboardingMode === "join"
+            && details.app.onboardingInvitation.trim().length === 0
+        enabled: details.app.ready && !details.app.onboardingWorking
+        onToggled: {
+            if (!checked) {
+                details.app.onboardingPalaceAddress = ""
+                details.app.onboardingStorageCatalog = ""
+                details.app.onboardingStoragePeerEndpoint = ""
+            }
+        }
     }
 
-    TextField {
+    Text {
+        visible: details.app.onboardingMode === "recover"
+            || details.manualJoin
+        text: "Palace address"
+        color: "#20243b"
+        font.weight: Font.DemiBold
+        font.pixelSize: 13
+    }
+
+    OnboardingInput {
         id: onboardingPalaceAddressInput
         objectName: "palaceOnboardingPalaceAddress"
         Layout.fillWidth: true
@@ -92,8 +116,7 @@ ColumnLayout {
         maximumLength: 80
         text: details.app.onboardingPalaceAddress
         visible: details.app.onboardingMode === "recover"
-            || (details.app.onboardingMode === "join"
-                && details.app.onboardingInvitation.trim().length === 0)
+            || details.manualJoin
         enabled: details.app.ready && !details.app.onboardingWorking
             && details.app.onboardingPhase !== "waiting-palace"
             && details.app.onboardingPhase !== "waiting-created-palace"
@@ -106,16 +129,17 @@ ColumnLayout {
     }
 
     Text {
+        Layout.fillWidth: true
         text: "Shared room catalog (required for an existing Palace)"
-        color: "#2b2016"
-        font.bold: true
-        font.pixelSize: 12
-        visible: details.app.onboardingMode === "join"
-            && details.app.onboardingInvitation.trim().length === 0
+        wrapMode: Text.Wrap
+        color: "#20243b"
+        font.weight: Font.DemiBold
+        font.pixelSize: 13
+        visible: details.manualJoin
             || details.app.onboardingMode === "recover"
     }
 
-    TextField {
+    OnboardingInput {
         id: onboardingStorageCatalogInput
         objectName: "palaceOnboardingStorageCatalog"
         Layout.fillWidth: true
@@ -123,8 +147,7 @@ ColumnLayout {
         maximumLength: 16384
         text: details.app.onboardingStorageCatalog
         visible: details.app.onboardingMode === "recover"
-            || (details.app.onboardingMode === "join"
-                && details.app.onboardingInvitation.trim().length === 0)
+            || details.manualJoin
         enabled: details.app.ready && !details.app.onboardingWorking
             && details.app.onboardingPhase !== "waiting-palace"
             && details.app.onboardingPhase !== "waiting-created-palace"
@@ -136,23 +159,21 @@ ColumnLayout {
     }
 
     Text {
-        text: "Storage peer endpoint (required for an existing Palace)"
-        color: "#2b2016"
-        font.bold: true
-        font.pixelSize: 12
-        visible: details.app.onboardingMode === "join"
-            && details.app.onboardingInvitation.trim().length === 0
+        text: "Storage peer endpoint"
+        color: "#20243b"
+        font.weight: Font.DemiBold
+        font.pixelSize: 13
+        visible: details.manualJoin
     }
 
-    TextField {
+    OnboardingInput {
         id: onboardingStoragePeerEndpointInput
         objectName: "palaceOnboardingStoragePeerEndpoint"
         Layout.fillWidth: true
         placeholderText: "Paste the endpoint shared by the Palace creator"
         maximumLength: 16384
         text: details.app.onboardingStoragePeerEndpoint
-        visible: details.app.onboardingMode === "join"
-            && details.app.onboardingInvitation.trim().length === 0
+        visible: details.manualJoin
         enabled: details.app.ready && !details.app.onboardingWorking
             && details.app.onboardingPhase !== "waiting-palace"
             && details.app.onboardingPhase !== "waiting-created-palace"
@@ -166,12 +187,12 @@ ColumnLayout {
     Text {
         visible: details.app.onboardingMode === "create"
         text: "New Palace title"
-        color: "#2b2016"
-        font.bold: true
-        font.pixelSize: 12
+        color: "#20243b"
+        font.weight: Font.DemiBold
+        font.pixelSize: 13
     }
 
-    TextField {
+    OnboardingInput {
         id: onboardingPalaceTitleInput
         objectName: "palaceOnboardingPalaceTitle"
         Layout.fillWidth: true
@@ -191,12 +212,13 @@ ColumnLayout {
 
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 42
+        visible: details.app.onboardingPhase !== "details" || !details.app.ready
+        Layout.preferredHeight: Math.max(42, progressLabel.implicitHeight + 16)
         color: details.app.onboardingPhase === "error"
-            ? "#f9dedc" : "#e7edf3"
+            ? "#fff0ee" : "#efedfc"
         border.color: details.app.onboardingPhase === "error"
-            ? "#b54a43" : "#8197ad"
-        radius: 4
+            ? "#f3c4bf" : "#dfd9f8"
+        radius: 8
 
         RowLayout {
             anchors.fill: parent
@@ -215,19 +237,23 @@ ColumnLayout {
 
             Text {
                 Layout.fillWidth: true
+                id: progressLabel
+                textFormat: Text.PlainText
                 text: details.app.onboardingProgressText()
                 color: details.app.onboardingPhase === "error"
-                    ? "#741c18" : "#24394d"
-                font.pixelSize: 12
+                    ? "#8a332c" : "#3c3077"
+                font.pixelSize: 13
                 wrapMode: Text.Wrap
                 verticalAlignment: Text.AlignVCenter
             }
         }
     }
 
-    Button {
+    OnboardingButton {
         objectName: "palaceOnboardingOpenButton"
         Layout.alignment: Qt.AlignRight
+        Layout.fillWidth: details.width < 320
+        primary: true
         text: details.app.onboardingButtonText()
         enabled: details.app.ready
             && details.app.onboardingMode !== "choose"

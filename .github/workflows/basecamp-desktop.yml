@@ -1,0 +1,69 @@
+name: Basecamp desktop
+
+on:
+  push:
+    paths-ignore: ['direct/**', 'desktop/**', '.github/workflows/palace-network.yml', '.github/workflows/direct-desktop.yml']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  desktop:
+    name: Palace LGX · ${{ matrix.system }}
+    # A branch push already checks in-repository contributions.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-24.04
+            installer: install-palace-linux.sh
+          - system: aarch64-darwin
+            runner: macos-15
+            installer: Instalar.command
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@v20
+        with:
+          extra-conf: |
+            experimental-features = nix-command flakes
+      - uses: actions/setup-node@v5
+        if: runner.os == 'Linux'
+        with:
+          node-version: '24'
+      - name: Run source tests with the native Nix store
+        if: runner.os == 'Linux'
+        run: node --test tests/*.test.mjs desktop/test.cjs direct/rooms.test.cjs
+      - name: Build native modules and verify architecture and QML
+        run: python3 scripts/build-basecamp-desktop.py
+      - name: Verify the download and install into a disposable Basecamp profile
+        shell: bash
+        env:
+          SYSTEM: ${{ matrix.system }}
+          INSTALLER: ${{ matrix.installer }}
+        run: |
+          set -euo pipefail
+          cd .artifacts/desktop
+          bundle="logos-palace-$SYSTEM"
+          shasum -a 256 --check "$bundle.tar.gz.sha256"
+          tar -xzf "$bundle.tar.gz" -C "$RUNNER_TEMP"
+          PALACE_DESTINO="$RUNNER_TEMP/palace-test" bash "$RUNNER_TEMP/$bundle/$INSTALLER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logos-palace-basecamp-${{ matrix.system }}
+          path: |
+            .artifacts/desktop/*.tar.gz
+            .artifacts/desktop/*.sha256
+          if-no-files-found: error
+          compression-level: 0

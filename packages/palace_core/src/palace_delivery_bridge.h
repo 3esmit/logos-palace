@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <optional>
 #include <string>
@@ -19,6 +20,21 @@ enum class DeliveryRejectionClass {
     Payload,
     Other,
     Count,
+};
+
+// Local projection is immediate, but it is not evidence of native delivery.
+// Correlate the first validated native loopback without reapplying the packet.
+class DeliveryLocalEchoes {
+public:
+    void remember(const DeliverySessionCommand& sent, std::int64_t expiresAt);
+    bool take(const std::string& topic, const std::vector<std::uint8_t>& payload,
+              std::int64_t now);
+private:
+    struct Entry {
+        std::string digest;
+        std::int64_t expiresAt;
+    };
+    std::deque<Entry> m_pending;
 };
 
 class DeliveryRequestCorrelation {
