@@ -155,11 +155,16 @@ test("standalone attestation binds exact target lock and argv", async (t) => {
     "logos.palace.standalone-lock-attestation",
   );
 
+  // The first contention probe can acquire the lock before this process runs.
+  // Let the holder wait for that probe, then keep sleep under the same PID
+  // so cleanup releases the lock immediately.
   const targetHolder = spawn(
     flock,
     [
       "--exclusive",
-      "--nonblock",
+      "--timeout",
+      "5",
+      "--no-fork",
       "--",
       lockPath,
       join(toolDirectory, "sleep"),
