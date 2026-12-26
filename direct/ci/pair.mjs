@@ -3,14 +3,14 @@
 import {chromium} from 'playwright';
 const secret=process.env.PAIR_TOKEN;
 if (!/^[0-9a-f]{64}$/.test(secret)) throw Error('Missing temporary test key');
-const id=process.platform==='darwin'?'Luna':'Ravi';
+const id=process.platform!=='linux'?'Luna':'Ravi';
 const other=id==='Luna'?'Ravi':'Luna';
 const origin='https://palace-direto.adoredknoll5.chatgpt.site';
 const browser=await chromium.launch();
 let stage='site';
 try {
   const page=await browser.newPage();
-  page.setDefaultTimeout(60000);
+  page.setDefaultTimeout(120000);
   await page.goto(origin+'/#'+secret);
   await page.locator('#nick').fill(id);
   stage='waiting for the temporary room';

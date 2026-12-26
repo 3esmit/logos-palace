@@ -231,6 +231,17 @@ Item {
         return true
     }
 
+    function openDirectInvite(token, completed) {
+        // Keep the browser handoff separate from native Palace workflows.
+        if (!backend || typeof backend.openDirectInvite !== "function") {
+            completed(false)
+            return
+        }
+        logos.watch(backend.openDirectInvite(token), function(receipt) {
+            completed(String(receipt) === "ok;direct-requested")
+        }, function() { completed(false) })
+    }
+
     function setAvatarLayer(layer, pixels, visible, accepted, rejected) {
         if (!roomUsable || !backend) {
             rejected()

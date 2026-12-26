@@ -38,3 +38,7 @@ Para preparar a instalação sem rede, execute `bash install-palace-linux.sh --b
 O instalador usa o perfil LEZ de lançamento. Ele não configura um sequenciador, não publica os programas de rede nem cria uma rede pública. Para criar um Palace, o operador precisa fornecer LEZ com o programa Palace correspondente, transferência autenticada compatível com a carteira e histórico acessível ao Core. Precisa também manter os recursos Storage disponíveis e divulgar um par alcançável.
 
 A versão LEZ usada no ensaio local precisou de um adaptador de histórico e apresentou sincronização degradada. Esse ambiente de desenvolvimento e seu adaptador ficam fora do instalador. Se o histórico ou o programa esperado estiver indisponível, criar ou entrar pode falhar. A operação pela internet pública continua sem validação.
+
+## Convite do Palace Direto
+
+Na tela inicial do Logos Palace, escolha **Palace Direto**, cole o convite HTTPS completo e clique em **Open in browser**. Essa conversa abre no navegador do sistema, sem configuração de LEZ. Se o ambiente não tiver um portal de desktop, abra o convite diretamente no navegador. Compartilhe o link somente com o grupo.

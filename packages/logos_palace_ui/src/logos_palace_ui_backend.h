@@ -37,6 +37,7 @@ public:
     ~LogosPalaceUiBackend() override;
 
     QString enterRoom(QString roomId) override;
+    QString openDirectInvite(QString token) override;
     QString previewSpot(QString spotId) override;
     QString useSpot(QString spotId) override;
     QString reconcileSpot() override;

@@ -121,6 +121,7 @@ Rectangle {
                 spacing: 13
 
                 PalaceWelcome {
+                    id: welcome
                     app: overlay.app
                     visible: overlay.app.onboardingMode === "choose"
                     onCreateRequested: overlay.choose("create")
@@ -134,6 +135,7 @@ Rectangle {
 
                 Text {
                     Layout.fillWidth: true
+                    visible: !welcome.direct
                     text: "Start Storage and LEZ in Logos Control. Room chat is public."
                     color: "#626980"
                     font.pixelSize: 12

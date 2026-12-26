@@ -24,6 +24,7 @@
     "icon": "assets/icon.png",
     "files": ["main.cjs","invite.js","home.html","home.css","home.js","assets/icon.png","LICENSE"],
     "asar": true,
+    "publish": null,
     "linux": {
       "category": "Network",
       "target": ["AppImage", "deb"]

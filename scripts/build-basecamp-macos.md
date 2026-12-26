@@ -7,3 +7,7 @@ Compilação experimental para macOS arm64. Os três módulos Palace e o Basecam
 3. Para abrir, use `~/Applications/LogosPalace/Abrir.command`. Preserve a pasta `profile` e não a compartilhe. Ela pode conter chaves privadas.
 
 O Palace nativo usa LEZ, Storage e Delivery. A instalação precisa de um operador com LEZ compatível, programa Palace publicado, catálogo Storage e par Delivery alcançável. Inicie os serviços pelo Logos Control e use o endereço `palace://` e os dados fornecidos pelo operador. Evite carteiras com fundos. A edição Palace Direto de navegador utiliza outro protocolo de convites.
+
+## Convite do Palace Direto
+
+Na tela inicial do Logos Palace, escolha **Palace Direto**, cole o convite HTTPS completo e clique em **Open in browser**. Essa conversa abre no navegador do sistema, sem configuração de LEZ. Compartilhe o link somente com o grupo.

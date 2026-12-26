@@ -339,3 +339,9 @@ MIT. See [`LICENSE`](LICENSE).
 ## Quick conversation and installation
 
 [Palace Direto](direct/README.md) is a separate single-file browser edition for small, host-led sessions. Its [Portuguese guide](direct/COMECAR.md) covers direct invites, operator controls and room rules. It does not join Basecamp sessions. For the integrated Linux client, see the [Basecamp installation guide](scripts/INSTALAR.md).
+
+## Desktop and invitation builds
+
+- [Basecamp desktop](.github/workflows/basecamp-desktop.yml) builds and installs the three Palace LGXs on Linux x86_64 and Apple Silicon macOS. See the [Linux guide](scripts/INSTALAR.md) or the [macOS guide](scripts/build-basecamp-macos.md).
+- [Palace Direto desktop](desktop/README.md) uses the same web invitations as the browser client. The separate app targets Windows x64, Linux x64, and macOS Intel and Apple Silicon. The native Basecamp stack uses LEZ and Delivery. The Palace Direto button in Basecamp opens the web invitation in your system browser.
+- [Network checks](direct/ci/README.md) verify the hosted client and the community relay from independent machines.

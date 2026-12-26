@@ -1,6 +1,7 @@
 class LogosPalaceUi
 {
     SLOT(QString enterRoom(QString roomId))
+    SLOT(QString openDirectInvite(QString token))
     SLOT(QString previewSpot(QString spotId))
     SLOT(QString useSpot(QString spotId))
     SLOT(QString reconcileSpot())
