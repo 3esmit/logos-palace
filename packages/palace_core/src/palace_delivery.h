@@ -18,6 +18,7 @@ enum class DeliveryKind {
     RemoveProp,
     SpotIntentNotice,
     AuthorityRefreshNotice,
+    Whisper,
 };
 
 struct PalaceDeliveryEnvelopeV1 {

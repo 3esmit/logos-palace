@@ -192,6 +192,24 @@ function propertyMap(response) {
   return Object.fromEntries((response.properties ?? []).map((entry) => [entry.name, entry.value]));
 }
 
+// The Qt test framework captures the port at module evaluation. Serialize
+// just that import so parallel clients cannot attach to the same window.
+let inspectorImports = Promise.resolve();
+function loadInspector(port) {
+  const loaded = inspectorImports.then(async () => {
+    const previous = process.env.QML_INSPECTOR_PORT;
+    try {
+      process.env.QML_INSPECTOR_PORT = String(port);
+      return await import(`${frameworkUrl}?port=${port}`);
+    } finally {
+      if (previous === undefined) delete process.env.QML_INSPECTOR_PORT;
+      else process.env.QML_INSPECTOR_PORT = previous;
+    }
+  });
+  inspectorImports = loaded.catch(() => {});
+  return loaded;
+}
+
 class BasecampSession {
   constructor(label, userDir, inspectorPort) {
     this.label = label;
@@ -229,13 +247,7 @@ class BasecampSession {
         throw new Error(`${this.label} Basecamp exited before inspector: ${this.child.exitCode}`);
       }
       try {
-        // Query suffix gives each import its own framework module and port
-        // constant; both inspectors can therefore run in one Node process.
-        const previousPort = process.env.QML_INSPECTOR_PORT;
-        process.env.QML_INSPECTOR_PORT = String(this.inspectorPort);
-        const framework = await import(`${frameworkUrl}?port=${this.inspectorPort}`);
-        if (previousPort === undefined) delete process.env.QML_INSPECTOR_PORT;
-        else process.env.QML_INSPECTOR_PORT = previousPort;
+        const framework = await loadInspector(this.inspectorPort);
         const candidate = new framework.Inspector();
         await candidate.connect();
         this.inspector = candidate;
@@ -855,7 +867,20 @@ async function openView(session, label, rootName) {
     "Logos Palace": "sidebar.app.logos_palace_ui",
   }[label];
   if (!launcherName) throw new Error(`Unsupported launcher label: ${label}`);
-  const launcher = await session.findOne("objectName", launcherName, `${label} launcher`);
+  // Published Basecamp 0.2.4 uses unnamed sidebar delegates. Prefer the
+  // stable selector when available and never click a matching text child.
+  let launcher;
+  await session.app.waitFor(async () => {
+    const named = await session.app.findByProperty("objectName", launcherName);
+    const matches = named.matches?.length ? named.matches
+      : (await session.app.findByProperty("text", label)).matches?.filter(
+        (item) => /^SidebarAppDelegate(?:_|$)/.test(item.type),
+      );
+    if (matches?.length !== 1 || !(await session.properties(matches[0].id)).visible) {
+      throw new Error(`${label} launcher unavailable or ambiguous`);
+    }
+    launcher = matches[0].id;
+  }, { timeout: 90_000, interval: 300, description: `${label} launcher` });
   await session.clickObject(launcher, `${label} launcher`);
   return session.findOne("objectName", rootName, `${label} root`);
 }
@@ -1300,6 +1325,10 @@ try {
     Object.values(identities),
     "three-user presence",
   );
+  const { exerciseSocialUi } = await import("./palace_social_flow.mjs");
+  const social = await exerciseSocialUi(sessions, {
+    creator: creatorPalace.root, bob: bobPalace.root, carol: carolPalace.root,
+  });
   const creatorBeforeMove = await creator.properties(creatorPalace.root);
   const creatorBeforePosition = participantById(
     creatorBeforeMove.participantProjection, identities.creator, "creator before move",
@@ -1567,6 +1596,7 @@ try {
   result = {
     schema: "logos-palace-provider-live-user-story-v1",
     identities,
+    social,
     delivery: { creator: creatorDelivery, bob: bobDelivery, carol: carolDelivery, entryNode },
     live: { move, speech, wear, creator: liveCreator, bob: liveBob, projection: liveProjection },
     orderedMessaging,

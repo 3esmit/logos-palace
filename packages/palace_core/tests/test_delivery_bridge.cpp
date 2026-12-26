@@ -5,6 +5,27 @@
 #include "palace_delivery_acceptance_fixture.h"
 #include "palace_delivery_bridge.h"
 
+LOGOS_TEST(delivery_local_echo_correlates_exact_topic_and_bytes_once_before_expiry) {
+    palace::DeliveryLocalEchoes echoes;
+    palace::DeliverySessionCommand command;
+    command.contentTopic = "palace-parent-a";
+    command.payload = {1, 2, 3};
+    echoes.remember(command, 1150);
+    LOGOS_ASSERT_FALSE(echoes.take("palace-parent-b", command.payload, 1110));
+    LOGOS_ASSERT_FALSE(echoes.take(command.contentTopic, {1, 2, 4}, 1110));
+    LOGOS_ASSERT_TRUE(echoes.take(command.contentTopic, command.payload, 1150));
+    LOGOS_ASSERT_FALSE(echoes.take(command.contentTopic, command.payload, 1150));
+    echoes.remember(command, 1200);
+    LOGOS_ASSERT_FALSE(echoes.take(command.contentTopic, command.payload, 1201));
+    echoes.remember(command, 1400);
+    for (int i = 0; i < 256; ++i) {
+        command.payload = {static_cast<std::uint8_t>(i)};
+        echoes.remember(command, 1400);
+    }
+    LOGOS_ASSERT_FALSE(echoes.take(command.contentTopic, {1, 2, 3}, 1300));
+    LOGOS_ASSERT_TRUE(echoes.take(command.contentTopic, {255}, 1300));
+}
+
 LOGOS_TEST(delivery_request_correlation_is_bounded_and_terminally_consumed) {
     palace::DeliveryRequestCorrelation correlation(2);
     LOGOS_ASSERT_TRUE(correlation.bind("module-1", "logical-1"));

@@ -1,6 +1,6 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
+import "../room"
 
 ColumnLayout {
     id: welcome
@@ -11,41 +11,74 @@ ColumnLayout {
     signal recoverRequested()
 
     objectName: "palaceWelcome"
-    spacing: 6
-
-    Text {
-        Layout.fillWidth: true
-        text: "How do you want to enter?"
-        color: "#2b2016"
-        font.bold: true
-        font.pixelSize: 13
-    }
+    Layout.fillWidth: true
+    spacing: 16
 
     RowLayout {
         Layout.fillWidth: true
-        spacing: 8
+        spacing: 14
 
-        Button {
+        Rectangle {
+            Layout.preferredWidth: 60
+            Layout.preferredHeight: 60
+            Layout.alignment: Qt.AlignTop
+            radius: 14
+            color: "#efedfc"
+
+            Roundhead {
+                anchors.centerIn: parent
+                width: 43
+                height: 43
+                expression: "wink"
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 5
+
+            Text {
+                Layout.fillWidth: true
+                text: "Open a Palace"
+                wrapMode: Text.Wrap
+                color: "#20243b"
+                font.weight: Font.DemiBold
+                font.pixelSize: welcome.width < 340 ? 24 : 29
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "Join friends with an invitation or create your own rooms."
+                wrapMode: Text.Wrap
+                color: "#626980"
+                font.pixelSize: 14
+            }
+        }
+    }
+
+    GridLayout {
+        Layout.fillWidth: true
+        columns: welcome.width < 380 ? 1 : 3
+        columnSpacing: 8
+        rowSpacing: 7
+
+        OnboardingButton {
+            objectName: "palaceJoinChoice"
+            Layout.fillWidth: true
+            primary: true
+            text: "Join Palace"
+            onClicked: welcome.joinRequested()
+        }
+        OnboardingButton {
             objectName: "palaceCreateChoice"
             Layout.fillWidth: true
             text: "Create Palace"
-            Accessible.name: "Create Palace"
             onClicked: welcome.createRequested()
         }
-
-        Button {
-            objectName: "palaceJoinChoice"
-            Layout.fillWidth: true
-            text: "Join Palace"
-            Accessible.name: "Join Palace"
-            onClicked: welcome.joinRequested()
-        }
-
-        Button {
+        OnboardingButton {
             objectName: "palaceRecoverChoice"
             Layout.fillWidth: true
             text: "Recover Palace"
-            Accessible.name: "Recover Palace"
             onClicked: welcome.recoverRequested()
         }
     }

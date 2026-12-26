@@ -97,8 +97,14 @@ The [Logos manifesto](https://logos.co/manifesto) calls for a full decentralised
 
 ## What using it looks like
 
+The [room and chat guide](PALACE_EXPERIENCE.md) compares this source tree with the original Windows client of The Palace and explains the keyboard shortcuts, face palette, speech balloons and public chat limits.
+
+In this source tree, **Rooms** lets registered visitors create public rooms inside Atrium and Lounge. Share the signed room code or let others discover your room while it is occupied. Use **Avatar** to draw and wear four layers together. **Whisper** sends an encrypted message to another person in your current room.
+
+Use **Draw** to sketch together, **Faces** to save a look for this session and **Display** to adjust the balloons. Listening to **Sounds** is off by default. Playback needs Qt Multimedia and an audio output on the host. Chat and drawing remain available without them.
+
 1. Install Palace and its release-index dependencies, then open Logos Control in Basecamp, start the required Storage and LEZ nodes, and connect Palace to the running modules.
-2. The creator creates a Palace. The current MVP creates exactly two room records.
+2. The creator creates a Palace. The current MVP creates exactly two LEZ room records. Community rooms use these as parents.
 3. An administrator chooses room backgrounds and optional props. Palace Core verifies the bytes before publication and assignment.
 4. The creator shares the `palace://` address, the canonical Storage catalog, and a peer endpoint.
 5. A participant joins. Palace verifies the catalog, retrieves the content, checks LEZ history, registers the participant, and opens Delivery.
@@ -166,7 +172,7 @@ testnet evidence boundary.
 
 ### Privacy boundary
 
-Logos is building a private-by-default stack. **The current Logos Palace MVP is not a private-room product.** Palace authority is public LEZ state, and private rooms and private LEZ state are explicitly out of scope for this release. Do not infer confidentiality from encrypted transport or from the broader direction of the Logos stack.
+**Rooms are public.** Anyone subscribed to the same parent can inspect the public conversation, including artwork and presence. LEZ authority remains public. **Whisper** encrypts the message body and community room ID for the two endpoints. Observers can see the sender, recipient, parent topic, timing and approximate size. Each endpoint can keep copies. The protocol uses long-lived identity keys and provides no forward secrecy. See the [Delivery design](ARCHITECTURE.md#private-messages) for persistence and compatibility limits.
 
 ## Build and test
 
@@ -205,6 +211,12 @@ nix build \
 
 node --check tests/palace_e2e_user_story.mjs
 node --test tests/*.test.mjs
+
+# Qt 6.8 with Qt Quick Controls and Qt Test. Uses a simulated module.
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input tests/qml
+
+# Optional. Plays four short effects through a real or virtual Qt Multimedia output.
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input tests/qml-audio
 
 qmllint -I packages/logos_palace_ui/src/qml \
   packages/logos_palace_ui/src/qml/Main.qml \
@@ -263,6 +275,19 @@ independent Basecamp profiles, drives the compiled UI, and writes one
 path-free report plus local screenshots. Public-testnet execution remains
 separate and is not implied by this command.
 
+The three-client scenario also runs [the social UI checks](tests/palace_social_flow.mjs).
+It checks private delivery and read counts, avatar layers and visibility,
+separate room rosters, signed room codes and a room button held across
+a live occupancy update. The runner expects fresh, disposable profiles.
+
+Use a local sequencer that implements `getLocalPublicBlockHistory` and
+has the local `authenticated_transfer` program matching the LEZ wallet.
+The upstream CLI version alone does not establish compatibility. Without
+the matching registration program the sequencer reports `Unknown program`.
+A missing history RPC can surface in Palace as `invalid-local-committed-page`.
+The Basecamp build must expose the Qt test inspector on loopback for each
+client. The published AppImage may require the Qt testability plugin.
+
 ### Build the pre-alpha archive
 
 ```sh
@@ -310,3 +335,7 @@ Logos Palace is an independent experimental project inspired by The Palace and b
 ## License
 
 MIT. See [`LICENSE`](LICENSE).
+
+## Quick conversation and installation
+
+[Palace Direto](direct/README.md) is a separate single-file browser edition for small, host-led sessions. Its [Portuguese guide](direct/COMECAR.md) covers direct invites, operator controls and room rules. It does not join Basecamp sessions. For the integrated Linux client, see the [Basecamp installation guide](scripts/INSTALAR.md).

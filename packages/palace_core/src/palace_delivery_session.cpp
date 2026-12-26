@@ -3,12 +3,14 @@
 #include "palace_sha256.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -28,6 +30,8 @@ constexpr char kHexDigits[] = "0123456789abcdef";
 constexpr std::size_t kMaximumTrackedSenders = 1024U;
 constexpr std::size_t kMaximumOutboxEntries = 256U;
 constexpr std::size_t kMaximumParticipants = 512U;
+constexpr std::size_t kRecentSpeechPerParticipant = 8U;
+constexpr std::size_t kDrawingsPerParticipant = 16U;
 constexpr std::size_t kMaximumEncodedEnvelopeBytes = 4096U;
 constexpr std::size_t kMaximumStateBytes = 3U * 1024U * 1024U;
 constexpr std::uint64_t kMaximumPendingIngressGap = 32U;
@@ -70,6 +74,91 @@ bool requiresParticipantProjection(DeliveryKind kind)
         || kind == DeliveryKind::Speech
         || kind == DeliveryKind::WearProp
         || kind == DeliveryKind::RemoveProp;
+}
+
+struct FaceChoice {
+    std::string_view face;
+    std::string_view color;
+};
+
+FaceChoice parseFaceChoice(std::string_view text)
+{
+    if (text == ":)" || text == ")") return {"happy", {}};
+    if (text == ":(" || text == "(") return {"sad", {}};
+    if (text == ":|" || text == "|") return {"neutral", {}};
+    if (text == ";)" || text == ";") return {"wink", {}};
+    if (text == ":[" || text == "[") return {"angry", {}};
+
+    constexpr std::string_view prefix = "/face ";
+    if (text.substr(0, prefix.size()) != prefix)
+        return {};
+    text.remove_prefix(prefix.size());
+    const auto separator = text.find(' ');
+    if (separator == std::string_view::npos)
+        return {};
+    const auto face = text.substr(0, separator);
+    const auto color = text.substr(separator + 1);
+    constexpr std::array<std::string_view, 5> faces = {
+        "happy", "sad", "neutral", "wink", "angry"};
+    constexpr std::array<std::string_view, 6> colors = {
+        "yellow", "peach", "pink", "lilac", "blue", "mint"};
+    if (std::find(faces.begin(), faces.end(), face) == faces.end()
+        || std::find(colors.begin(), colors.end(), color) == colors.end())
+        return {};
+    return {face, color};
+}
+
+// Parse only complete, fixed-width public drawing commands. Other text is speech.
+struct DrawingCommand {
+    std::string_view mode;
+    int color = 0;
+    int width = 0;
+    std::string_view points;
+};
+
+DrawingCommand parseDrawingCommand(std::string_view text)
+{
+    constexpr std::string_view prefix = "/draw ";
+    if (text.substr(0, prefix.size()) != prefix)
+        return {};
+    text.remove_prefix(prefix.size());
+    if (text == "clear" || text == "undo")
+        return {text, 0, 0, {}};
+
+    const auto separator = text.find(' ');
+    if (separator == std::string_view::npos)
+        return {};
+    const auto mode = text.substr(0, separator);
+    if (mode != "pen" && mode != "fill")
+        return {};
+    text.remove_prefix(separator + 1);
+    if (text.size() < 4 || text[1] != ' ' || text[3] != ' '
+        || text[0] < '0' || text[0] > '7'
+        || (text[2] != '2' && text[2] != '5' && text[2] != '9'))
+        return {};
+    const auto points = text.substr(4);
+    if (points.size() < (mode == "fill" ? 18U : 6U)
+        || points.size() > 240U || points.size() % 6U != 0U
+        || !std::all_of(points.begin(), points.end(),
+                        [](char c) { return c >= '0' && c <= '9'; }))
+        return {};
+    return {mode, text[0] - '0', text[2] - '0', points};
+}
+
+bool expireDrawings(std::vector<DeliveryDrawing>& drawings, std::int64_t now)
+{
+    const auto first = std::remove_if(drawings.begin(), drawings.end(),
+        [now](const DeliveryDrawing& stroke) { return stroke.expiresAt < now; });
+    const bool changed = first != drawings.end();
+    drawings.erase(first, drawings.end());
+    return changed;
+}
+
+void clearSpeechBubble(DeliveryParticipantProjectionV1& participant)
+{
+    participant.speech.clear();
+    participant.speechId.clear();
+    participant.speechExpiresAt = 0;
 }
 
 bool isNetworkId(const std::string& value)
@@ -290,6 +379,7 @@ bool PalaceDeliverySession::configure(const DeliverySessionConfigV1& config)
     m_allowedProps.clear();
     m_outbox.clear();
     m_participants.clear();
+    m_whispers.clear();
     clearPendingIngress();
     return true;
 }
@@ -302,6 +392,15 @@ bool PalaceDeliverySession::hasConfiguration() const
 bool PalaceDeliverySession::configurationMatchesAuthority() const
 {
     return m_configured && validConfig(m_config, m_authority);
+}
+
+bool PalaceDeliverySession::matchesRoomAlias(const std::string& alias) const
+{
+    // An outbox or pending subscription can delay a rebind. Neither
+    // presence nor conversation should use a stale topic in the meantime.
+    return m_configured && m_config.palaceId == m_authority.palaceId()
+        && m_config.roomId == m_authority.roomIdForAlias(alias)
+        && m_config.roomEpoch == m_authority.roomEpoch(m_config.roomId);
 }
 
 const DeliverySessionConfigV1& PalaceDeliverySession::configuration() const
@@ -331,21 +430,7 @@ DeliverySessionTransition PalaceDeliverySession::switchRoom(
     if (m_subscriptionPending)
         return transition(false, "room-switch-subscription-pending");
 
-    DeliverySessionConfigV1 nextConfig = m_config;
-    nextConfig.roomId = roomId;
-    nextConfig.roomEpoch = roomEpoch;
-    if (!validConfig(nextConfig, m_authority))
-        return transition(false, "invalid-room-configuration");
-
-    DeliveryIngress emptyIngress;
-    DeliveryEgress emptyEgress;
-    m_config = std::move(nextConfig);
-    m_subscribed = false;
-    m_ingress = std::move(emptyIngress);
-    m_egress = std::move(emptyEgress);
-    m_participants.clear();
-    clearPendingIngress();
-    return subscribeIfReady();
+    return bindRoom(roomId, roomEpoch);
 }
 
 DeliverySessionTransition PalaceDeliverySession::rebindRoom(
@@ -368,19 +453,26 @@ DeliverySessionTransition PalaceDeliverySession::rebindRoom(
     if (m_subscriptionPending)
         return transition(false, "room-switch-subscription-pending");
 
+    return bindRoom(roomId, roomEpoch);
+}
+
+DeliverySessionTransition PalaceDeliverySession::bindRoom(
+    const std::string& roomId, std::int64_t roomEpoch)
+{
     DeliverySessionConfigV1 nextConfig = m_config;
     nextConfig.roomId = roomId;
     nextConfig.roomEpoch = roomEpoch;
     if (!validConfig(nextConfig, m_authority))
         return transition(false, "invalid-room-configuration");
 
-    DeliveryIngress emptyIngress;
-    DeliveryEgress emptyEgress;
+    // Reset the observed room, but keep the local sender counter. Peers who
+    // stayed behind still remember the last sequence from our previous visit.
+    // The signed PresenceHello on subscription establishes the new baseline.
     m_config = std::move(nextConfig);
     m_subscribed = false;
-    m_ingress = std::move(emptyIngress);
-    m_egress = std::move(emptyEgress);
+    m_ingress = DeliveryIngress{};
     m_participants.clear();
+    m_whispers.clear();
     clearPendingIngress();
     return subscribeIfReady();
 }
@@ -397,6 +489,7 @@ DeliverySessionTransition PalaceDeliverySession::start()
     m_subscribed = false;
     m_connectionState = DeliveryConnectionState::Disconnected;
     m_participants.clear();
+    m_whispers.clear();
     clearPendingIngress();
     m_state = DeliverySessionState::AwaitingCallbacks;
     return commandTransition(true, "register-callbacks",
@@ -449,6 +542,7 @@ DeliverySessionTransition PalaceDeliverySession::connectionStateChanged(
         m_subscribed = false;
         m_subscriptionPending = false;
         m_participants.clear();
+        m_whispers.clear();
         m_state = DeliverySessionState::Recovering;
     } else if (m_nodeStarted && m_state != DeliverySessionState::StartingNode) {
         m_state = DeliverySessionState::WaitingForConnection;
@@ -483,6 +577,7 @@ void PalaceDeliverySession::interrupt(bool recoverable)
     m_subscriptionPending = false;
     m_subscribed = false;
     m_participants.clear();
+    m_whispers.clear();
     clearPendingIngress();
     m_state = recoverable ? DeliverySessionState::Recovering
                           : DeliverySessionState::Offline;
@@ -504,6 +599,26 @@ void PalaceDeliverySession::replaceAllowedProps(
     m_allowedProps = std::move(allowedProps);
 }
 
+std::string PalaceDeliverySession::encodePresence(SocialPresence profile) const
+{
+    // Only the live session owns this state. Never persist it into a saved profile.
+    if (!m_allowedProps.empty()) {
+        profile.wornProps.emplace();
+        const auto sender = m_participants.find(m_config.senderUserId);
+        if (sender != m_participants.end() && sender->second.keyEpoch == m_config.senderKeyEpoch) {
+            for (const auto& prop : sender->second.propIds) {
+                if (isIdentifier(prop) && m_allowedProps.count(prop))
+                    profile.wornProps->insert(prop);
+            }
+        }
+        auto encoded = profile.encode();
+        if (encoded.size() <= kMaxSocialPresence)
+            return encoded;
+        profile.wornProps.reset();
+    }
+    return profile.encode();
+}
+
 bool PalaceDeliverySession::reconcileAuthority()
 {
     if (!m_configured)
@@ -521,7 +636,11 @@ bool PalaceDeliverySession::reconcileAuthority()
     }
     for (auto participant = m_participants.begin();
          participant != m_participants.end();) {
-        if (m_authority.isUserBanned(participant->first, m_config.roomId)) {
+        const auto& room = participant->second.community;
+        if (m_authority.isUserBanned(participant->first, m_config.roomId)
+            || m_authority.deliveryKeyFor(participant->first, participant->second.keyEpoch).empty()
+            || (!room.id.empty() && (m_authority.isUserBanned(room.ownerId, m_config.roomId)
+                || m_authority.deliveryKeyFor(room.ownerId, room.keyEpoch).empty()))) {
             participant = m_participants.erase(participant);
             projectionChanged = true;
             continue;
@@ -545,8 +664,9 @@ bool PalaceDeliverySession::reconcileAuthority()
          sender != m_pendingIngress.end();) {
         auto pending = sender->second.begin();
         while (pending != sender->second.end()) {
-            if (m_authority.isUserBanned(
-                    pending->second.envelope.senderUserId, m_config.roomId)) {
+            const auto& envelope = pending->second.envelope;
+            if (m_authority.isUserBanned(envelope.senderUserId, m_config.roomId)
+                || m_authority.deliveryKeyFor(envelope.senderUserId, envelope.senderKeyEpoch).empty()) {
                 --m_pendingIngressCount;
                 m_pendingIngressBytes -= pending->second.encodedBytes;
                 pending = sender->second.erase(pending);
@@ -744,7 +864,7 @@ DeliverySessionReceive PalaceDeliverySession::receive(
             if (future->second.empty())
                 m_pendingIngress.erase(future);
         }
-        bool projectionChanged = apply(envelope);
+        bool projectionChanged = apply(envelope, now);
         projectionChanged =
             drainPendingIngress(senderKey, currentPolicy)
             || projectionChanged;
@@ -773,7 +893,7 @@ DeliverySessionReceive PalaceDeliverySession::receive(
         m_ingress.commitValidated(envelope, currentPolicy);
     if (!committedEnvelope.accepted)
         return {false, false, committedEnvelope.reason};
-    bool projectionChanged = apply(envelope);
+    bool projectionChanged = apply(envelope, now);
     projectionChanged =
         drainPendingIngress(senderKey, currentPolicy)
         || projectionChanged;
@@ -784,6 +904,8 @@ void PalaceDeliverySession::expireTransient(std::int64_t now)
 {
     if (now <= 0)
         return;
+    m_whispers.erase(std::remove_if(m_whispers.begin(), m_whispers.end(),
+        [now](const auto& envelope) { return envelope.expiresAt < now; }), m_whispers.end());
     for (auto sender = m_pendingIngress.begin();
          sender != m_pendingIngress.end();) {
         for (auto pending = sender->second.begin();
@@ -814,10 +936,14 @@ void PalaceDeliverySession::expireTransient(std::int64_t now)
             projection.motionY = 0;
             projection.motionExpiresAt = 0;
         }
-        if (!projection.speech.empty() && projection.speechExpiresAt < now) {
-            projection.speech.clear();
-            projection.speechExpiresAt = 0;
-        }
+        if (!projection.speech.empty() && projection.speechExpiresAt < now)
+            clearSpeechBubble(projection);
+        expireDrawings(projection.drawings, now);
+        auto& recent = projection.recentSpeech;
+        recent.erase(std::remove_if(recent.begin(), recent.end(),
+            [now](const DeliveryRecentSpeech& speech) {
+                return speech.expiresAt < now;
+            }), recent.end());
         ++participant;
     }
 }
@@ -1026,6 +1152,7 @@ bool PalaceDeliverySession::restoreCanonicalState(const std::string& serialized)
     m_allowedProps.clear();
     m_outbox = std::move(restoredOutbox);
     m_participants.clear();
+    m_whispers.clear();
     clearPendingIngress();
     return true;
 }
@@ -1038,6 +1165,7 @@ DeliveryPolicy PalaceDeliverySession::policy(std::int64_t now) const
     configuredPolicy.roomId = m_config.roomId;
     configuredPolicy.roomEpoch = m_config.roomEpoch;
     configuredPolicy.now = now;
+    configuredPolicy.maxPayloadBytes = kMaxSocialPresence;
     configuredPolicy.minMotionIntervalSeconds = 1;
     configuredPolicy.maxTrackedSenders = m_config.maxTrackedSenders;
     configuredPolicy.allowedProps = m_allowedProps;
@@ -1176,7 +1304,7 @@ bool PalaceDeliverySession::drainPendingIngress(
             return projectionChanged;
         }
         projectionChanged =
-            apply(pending->second.envelope) || projectionChanged;
+            apply(pending->second.envelope, currentPolicy.now) || projectionChanged;
         --m_pendingIngressCount;
         m_pendingIngressBytes -= pending->second.encodedBytes;
         sender->second.erase(pending);
@@ -1192,26 +1320,96 @@ void PalaceDeliverySession::clearPendingIngress()
     m_pendingIngressBytes = 0U;
 }
 
-bool PalaceDeliverySession::apply(const PalaceDeliveryEnvelopeV1& envelope)
+bool PalaceDeliverySession::apply(const PalaceDeliveryEnvelopeV1& envelope, std::int64_t now)
 {
+    if (envelope.kind == DeliveryKind::Whisper) {
+        const auto address = parseWhisperAddress(envelope.payload);
+        if (!address || (m_config.senderUserId != address->recipient
+                         && m_config.senderUserId != envelope.senderUserId))
+            return false;
+        if (m_whispers.size() >= 64)
+            m_whispers.erase(m_whispers.begin());
+        m_whispers.push_back(envelope);
+        return true;
+    }
     if (envelope.kind == DeliveryKind::PresenceBye)
         return m_participants.erase(envelope.senderUserId) == 1U;
 
     auto participant = m_participants.find(envelope.senderUserId);
+    if (envelope.kind == DeliveryKind::Speech) {
+        const auto draw = parseDrawingCommand(envelope.payload);
+        if (!draw.mode.empty()) {
+            if (participant == m_participants.end() || !participant->second.present
+                || participant->second.presenceExpiresAt < now)
+                return false;
+            auto& drawings = participant->second.drawings;
+            const bool expired = expireDrawings(drawings, now);
+            if (draw.mode == "undo" || draw.mode == "clear") {
+                if (drawings.empty())
+                    return expired;
+                if (draw.mode == "undo")
+                    drawings.pop_back();
+                else
+                    drawings.clear();
+                return true;
+            }
+            if (drawings.size() == kDrawingsPerParticipant)
+                drawings.erase(drawings.begin());
+            drawings.push_back({std::string(draw.mode), draw.color, draw.width,
+                                std::string(draw.points), ++m_drawingOrder,
+                                envelope.expiresAt});
+            return true;
+        }
+    }
     if (envelope.kind == DeliveryKind::PresenceHello) {
+        SocialPresence profile;
+        if (!SocialPresence::decode(envelope.payload, policy(now), profile))
+            return false;
         const bool inserted = participant == m_participants.end();
         if (inserted) {
             DeliveryParticipantProjectionV1 projection;
             projection.userId = envelope.senderUserId;
+            projection.keyEpoch = envelope.senderKeyEpoch;
             participant = m_participants.emplace(
                 envelope.senderUserId, std::move(projection)).first;
         }
         DeliveryParticipantProjectionV1& projection = participant->second;
-        const bool changed = inserted || !projection.present
-            || projection.displayName != envelope.payload
+        // A signed hello is a sequence checkpoint. Do not carry a previous
+        // room's bubbles, drawing history or coordinates across it. Worn
+        // props follow the same key across rooms, never across key epochs.
+        if (projection.keyEpoch != envelope.senderKeyEpoch) {
+            projection = {};
+            projection.userId = envelope.senderUserId;
+        } else if (projection.community.id != profile.room.id) {
+            auto props = std::move(projection.propIds);
+            projection = {};
+            projection.userId = envelope.senderUserId;
+            projection.propIds = std::move(props);
+        }
+        bool propsChanged = false;
+        if (profile.wornProps) {
+            std::set<std::string> verified;
+            for (const auto& prop : *profile.wornProps) {
+                const auto asset = m_allowedProps.find(prop);
+                if (asset != m_allowedProps.end()
+                    && !m_authority.isAssetBanned(asset->second, m_config.roomId))
+                    verified.insert(prop);
+            }
+            propsChanged = projection.propIds != verified;
+            projection.propIds = std::move(verified);
+        }
+        const bool changed = propsChanged || inserted || !projection.present
+            || projection.displayName != profile.displayName
+            || projection.avatar.pixels != profile.avatar.pixels
+            || projection.avatar.hidden != profile.avatar.hidden
             || projection.presenceExpiresAt != envelope.expiresAt;
+        if (projection.presenceExpiresAt < now)
+            projection.drawings.clear();
+        projection.keyEpoch = envelope.senderKeyEpoch;
         projection.present = true;
-        projection.displayName = envelope.payload;
+        projection.displayName = std::move(profile.displayName);
+        projection.community = std::move(profile.room);
+        projection.avatar = std::move(profile.avatar);
         projection.presenceExpiresAt = envelope.expiresAt;
         return changed;
     }
@@ -1221,6 +1419,7 @@ bool PalaceDeliverySession::apply(const PalaceDeliveryEnvelopeV1& envelope)
             return false;
         DeliveryParticipantProjectionV1 projection;
         projection.userId = envelope.senderUserId;
+        projection.keyEpoch = envelope.senderKeyEpoch;
         participant = m_participants.emplace(
             envelope.senderUserId, std::move(projection)).first;
     }
@@ -1231,7 +1430,11 @@ bool PalaceDeliverySession::apply(const PalaceDeliveryEnvelopeV1& envelope)
         std::int64_t y = 0;
         if (!parseMotion(envelope.payload, x, y))
             return false;
-        const bool changed = !projection.hasMotion
+        const bool clearsSign = projection.speech.size() > 1U
+            && projection.speech.front() == '^';
+        if (clearsSign)
+            clearSpeechBubble(projection);
+        const bool changed = clearsSign || !projection.hasMotion
             || projection.motionX != x || projection.motionY != y
             || projection.motionExpiresAt != envelope.expiresAt;
         projection.hasMotion = true;
@@ -1241,11 +1444,30 @@ bool PalaceDeliverySession::apply(const PalaceDeliveryEnvelopeV1& envelope)
         return changed;
     }
     case DeliveryKind::Speech: {
-        const bool changed = projection.speech != envelope.payload
-            || projection.speechExpiresAt != envelope.expiresAt;
+        const FaceChoice choice = parseFaceChoice(envelope.payload);
+        if (!choice.face.empty()) {
+            if (!projection.present)
+                return false;
+            const bool changed = projection.face != choice.face
+                || (!choice.color.empty() && projection.faceColor != choice.color);
+            projection.face = choice.face;
+            if (!choice.color.empty())
+                projection.faceColor = choice.color;
+            return changed;
+        }
         projection.speech = envelope.payload;
+        projection.speechId = envelope.roomId + "@" + std::to_string(envelope.roomEpoch)
+            + "/" + ingressSenderKey(envelope) + ":"
+            + std::to_string(envelope.senderSequence);
         projection.speechExpiresAt = envelope.expiresAt;
-        return changed;
+        if (projection.present) {
+            auto& recent = projection.recentSpeech;
+            if (recent.size() == kRecentSpeechPerParticipant)
+                recent.erase(recent.begin());
+            recent.push_back({projection.speechId, projection.speech,
+                              ++m_speechOrder, envelope.expiresAt, envelope.createdAt});
+        }
+        return true;
     }
     case DeliveryKind::WearProp:
         return projection.propIds.insert(envelope.payload).second;
@@ -1253,6 +1475,7 @@ bool PalaceDeliverySession::apply(const PalaceDeliveryEnvelopeV1& envelope)
         return projection.propIds.erase(envelope.payload) == 1U;
     case DeliveryKind::PresenceHello:
     case DeliveryKind::PresenceBye:
+    case DeliveryKind::Whisper:
     case DeliveryKind::SpotIntentNotice:
     case DeliveryKind::AuthorityRefreshNotice:
         return false;

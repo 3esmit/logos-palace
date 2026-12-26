@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../room"
 
 Rectangle {
 id: panel
@@ -16,8 +17,8 @@ onVisibleChanged: {
 }
 objectName: "palaceBackgroundModeration"
 radius: 8
-color: "#f518130f"
-border.color: "#d5b77a"
+color: "#f7f8fc"
+border.color: "#dfe2ee"
 border.width: 2
 
 ColumnLayout {
@@ -34,7 +35,7 @@ ColumnLayout {
 
             Text {
                 text: "Authoring · Palace assets"
-                color: "#fff2cf"
+                color: "#20243b"
                 font.bold: true
                 font.pixelSize: 18
             }
@@ -46,7 +47,7 @@ ColumnLayout {
                     + (app.canManageAssets
                        ? " · approve, upload, then assign"
                        : " · read-only catalog")
-                color: "#c9b78e"
+                color: "#555c76"
                 font.pixelSize: 11
             }
             Text {
@@ -58,13 +59,13 @@ ColumnLayout {
                     : "Start Storage in Logos Control, then connect it here."
                 color: app.encodedStatusValue(
                     app.storageStatus, "storage")
-                    === "running" ? "#a7e3a0" : "#e2c37b"
+                    === "running" ? "#107352" : "#895309"
                 font.pixelSize: 10
                 elide: Text.ElideRight
             }
         }
 
-        Button {
+        ClassicButton {
             objectName: "palaceConnectStorage"
             text: app.encodedStatusValue(
                 app.storageStatus, "storage") === "running"
@@ -78,7 +79,7 @@ ColumnLayout {
             onClicked: app.connectStorage()
         }
 
-        Button {
+        ClassicButton {
             objectName: "palaceAssetSelectFile"
             text: app.assetImportRunning
                 ? "Importing…" : "Add PNG…"
@@ -88,7 +89,7 @@ ColumnLayout {
             onClicked: app.selectAssetFile()
         }
 
-        Button {
+        ClassicButton {
             objectName: "palaceBackgroundModerationClose"
             text: "Close"
             onClicked: app.backgroundModerationOpen = false
@@ -99,8 +100,8 @@ ColumnLayout {
         objectName: "palaceRoomSetupPublication"
         Layout.fillWidth: true
         Layout.preferredHeight: 44
-        color: "#2b2118"
-        border.color: "#8c7145"
+        color: "#ffffff"
+        border.color: "#dfe2ee"
         radius: 4
 
         RowLayout {
@@ -114,7 +115,7 @@ ColumnLayout {
 
                 Text {
                     text: "Room setup"
-                    color: "#fff2cf"
+                    color: "#20243b"
                     font.bold: true
                     font.pixelSize: 11
                 }
@@ -123,10 +124,10 @@ ColumnLayout {
                     Layout.fillWidth: true
                     text: app.roomSetupPublishMessage()
                     color: app.canPublishRoomSetup
-                        ? "#a7e3a0"
+                        ? "#107352"
                         : (app.roomSetupPublishReadiness
                            === "locked"
-                           ? "#f3cf8a" : "#d8a18f")
+                           ? "#895309" : "#a73449")
                     font.pixelSize: 10
                     elide: Text.ElideRight
                 }
@@ -140,7 +141,7 @@ ColumnLayout {
                 visible: running
             }
 
-            Button {
+            ClassicButton {
                 objectName: "palacePublishRoomSetup"
                 text: "Publish room setup"
                 Accessible.name: text
@@ -166,7 +167,7 @@ ColumnLayout {
 
         Text {
             text: "Invitation"
-            color: "#c9b78e"
+            color: "#555c76"
             font.pixelSize: 10
         }
 
@@ -183,7 +184,7 @@ ColumnLayout {
             ToolTip.text: "Select and copy the invitation for Palace joiners."
         }
 
-        Button {
+        ClassicButton {
             objectName: "palaceCopyInvitation"
             text: "Copy"
             Accessible.name: "Copy Palace invitation"
@@ -203,7 +204,7 @@ ColumnLayout {
 
         Text {
             text: "Share catalog"
-            color: "#c9b78e"
+            color: "#555c76"
             font.pixelSize: 10
         }
 
@@ -228,7 +229,7 @@ ColumnLayout {
 
         Text {
             text: "Share peer"
-            color: "#c9b78e"
+            color: "#555c76"
             font.pixelSize: 10
         }
 
@@ -251,7 +252,7 @@ ColumnLayout {
 
         Text {
             text: "Prop placement"
-            color: "#c9b78e"
+            color: "#555c76"
             font.pixelSize: 11
         }
 
@@ -299,7 +300,7 @@ ColumnLayout {
             Repeater {
                 model: ["head", "body", "hand", "back"]
 
-                delegate: Button {
+                delegate: ClassicButton {
                     objectName:
                         "palaceAssetPropLayer-" + modelData
                     required property string modelData
@@ -325,8 +326,8 @@ ColumnLayout {
                 : app.assetAuthoringReadOnlyMessage()
             color: app.canManageAssets
                 ? (app.propDraftReady()
-                   ? "#a7e3a0" : "#8f826a")
-                : "#d8a18f"
+                   ? "#107352" : "#626980")
+                : "#a73449"
             elide: Text.ElideRight
             font.pixelSize: 10
         }
@@ -339,11 +340,11 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             text: "Asset actions"
-            color: "#c9b78e"
+            color: "#555c76"
             font.pixelSize: 10
         }
 
-        Button {
+        ClassicButton {
             objectName: "palaceAssetShowTop"
             text: "First assets"
             enabled: app.authoringAssets.length > 0
@@ -351,7 +352,7 @@ ColumnLayout {
             onClicked: backgroundGrid.contentY = 0
         }
 
-        Button {
+        ClassicButton {
             objectName: "palaceAssetShowAll"
             text: backgroundGrid.contentHeight
                 > backgroundGrid.height
@@ -414,9 +415,9 @@ ColumnLayout {
                     width: cardWidth
                     height: 334
                     radius: 8
-                    color: "#292018"
+                    color: "#ffffff"
                     border.color: publicationState === "published"
-                        ? "#7ecb78" : "#62513b"
+                        ? "#209875" : "#dfe2ee"
 
                     ColumnLayout {
                         anchors.fill: parent
@@ -461,7 +462,7 @@ ColumnLayout {
                                 text: String(
                                     backgroundCard.asset.label
                                     || backgroundCard.handle)
-                                color: "#fff2cf"
+                                color: "#20243b"
                                 font.bold: true
                                 elide: Text.ElideRight
                                 font.pixelSize: 12
@@ -478,7 +479,7 @@ ColumnLayout {
                                         backgroundCard
                                             .assignedProps)
                                     .join(" · ").toUpperCase()
-                                color: "#a7e3a0"
+                                color: "#107352"
                                 font.bold: true
                                 font.pixelSize: 9
                             }
@@ -497,7 +498,7 @@ ColumnLayout {
                                         .reviewState)
                                 + " · "
                                 + backgroundCard.publicationState
-                            color: "#c9b78e"
+                            color: "#555c76"
                             elide: Text.ElideRight
                             font.pixelSize: 10
                         }
@@ -511,7 +512,7 @@ ColumnLayout {
                                     === "publishing"
                                 ? "Publishing to Storage"
                                 : "Selected asset · awaiting approval"
-                            color: "#8f826a"
+                            color: "#626980"
                             elide: Text.ElideRight
                             font.pixelSize: 9
                         }
@@ -519,7 +520,7 @@ ColumnLayout {
                         RowLayout {
                             Layout.fillWidth: true
 
-                            Button {
+                            ClassicButton {
                                 objectName:
                                     "palaceAssetApprove-"
                                     + backgroundCard.handle
@@ -542,7 +543,7 @@ ColumnLayout {
                                         backgroundCard.handle)
                             }
 
-                            Button {
+                            ClassicButton {
                                 objectName:
                                     "palaceAssetReject-"
                                     + backgroundCard.handle
@@ -563,7 +564,7 @@ ColumnLayout {
                         RowLayout {
                             Layout.fillWidth: true
 
-                            Button {
+                            ClassicButton {
                                 objectName:
                                     "palaceBackgroundAssignAtrium-"
                                     + backgroundCard.handle
@@ -583,7 +584,7 @@ ColumnLayout {
                                         backgroundCard.handle)
                             }
 
-                            Button {
+                            ClassicButton {
                                 objectName:
                                     "palaceAssetAssignProp-"
                                     + backgroundCard.handle
@@ -598,6 +599,7 @@ ColumnLayout {
                                     && backgroundCard.handle
                                         .length === 64
                                     && app.propDraftReady()
+                                    && app.propAnchorFits(backgroundCard.asset)
                                 onClicked:
                                     app.assignPropAsset(
                                         app.propDraftId.trim(),
@@ -609,7 +611,7 @@ ColumnLayout {
                                         app.propDraftLayer.trim())
                             }
 
-                            Button {
+                            ClassicButton {
                                 objectName:
                                     "palaceBackgroundAssignLounge-"
                                     + backgroundCard.handle
@@ -669,10 +671,10 @@ ColumnLayout {
                                 Layout.preferredWidth: 152
                                 Layout.preferredHeight: 86
                                 radius: 5
-                                color: "#18110c"
+                                color: "#22243e"
                                 border.color:
                                     app.propDraftReady()
-                                    ? "#7ecb78" : "#62513b"
+                                    ? "#209875" : "#dfe2ee"
 
                                 Rectangle {
                                     width: 34
@@ -812,7 +814,7 @@ ColumnLayout {
                                 Text {
                                     Layout.fillWidth: true
                                     text: "Prop preview"
-                                    color: "#fff2cf"
+                                    color: "#20243b"
                                     font.bold: true
                                     font.pixelSize: 10
                                 }
@@ -821,9 +823,11 @@ ColumnLayout {
                                     Layout.fillWidth: true
                                     wrapMode: Text.Wrap
                                     text: app.propDraftReady()
-                                        ? "Hot spot follows yellow pin."
+                                        ? (app.propAnchorFits(backgroundCard.asset)
+                                            ? "Hot spot follows yellow pin."
+                                            : "Anchor outside image. Click a pixel to place it.")
                                         : "Set prop ID/layer, then click prop to place hot spot."
-                                    color: "#c9b78e"
+                                    color: "#555c76"
                                     font.pixelSize: 9
                                 }
 
@@ -838,7 +842,7 @@ ColumnLayout {
                                             .length > 0
                                            ? app.propDraftLayer
                                            : "layer?")
-                                    color: "#a7e3a0"
+                                    color: "#107352"
                                     font.pixelSize: 9
                                     elide: Text.ElideRight
                                 }
@@ -865,8 +869,8 @@ ColumnLayout {
             : app.assetAuthoringReadOnlyMessage()
         color: app.canManageAssets
             ? (app.lastActionReceipt.indexOf("rejected=") === 0
-               ? "#ff9c8f" : "#a7e3a0")
-            : "#d8a18f"
+               ? "#b02646" : "#107352")
+            : "#a73449"
         elide: Text.ElideRight
         font.pixelSize: 10
     }

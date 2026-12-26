@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Palace Direto</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+:root{font:15px/1.45 system-ui,sans-serif;background:#100f20;color:#f5f4fe;--panel:#1d1c32;--line:#393650;--gold:#ffd397;--muted:#bdbad4;--iris:#bbabff}
+body{margin:0} button,input,textarea,select{font:inherit;color:inherit;background:#302e49;border:1px solid transparent;padding:10px 14px;border-radius:12px;min-width:0}
+button{cursor:pointer;font-weight:600;transition:background .15s}button:hover{background:#48436b}button:disabled{opacity:.47;cursor:default}
+input,select,textarea{width:100%;border-color:var(--line);background:#141326}textarea{resize:vertical}
+input[type=checkbox],input[type=color]{width:auto;accent-color:var(--iris)}input[type=color]{padding:0;width:56px;height:42px}
+:focus-visible{outline:3px solid var(--gold);outline-offset:1px}
+.primary{background:var(--iris);color:#211740}.primary:hover{background:#d4cbff}.gold{color:var(--gold)}
+header,.row,form{display:flex;align-items:center;gap:10px}
+header{height:72px;padding:0 24px;border-bottom:1px solid var(--line);background:#181729}
+.brand{font:bold 26px Georgia,serif;letter-spacing:-1px;display:flex;gap:10px;align-items:center}.brand svg{width:34px;height:36px;color:var(--gold)}
+em{font:600 10px system-ui;letter-spacing:2px;text-transform:uppercase;color:#cdc0ff}
+small,p,label{color:var(--muted)}p{margin:6px 0 14px}small{font-size:13px}label{display:block;margin:12px 0 6px}
+.grow{flex:1}h1,h2,h3{margin:0;line-height:1.15}h2{font:normal 29px Georgia,serif}h3{font-size:16px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 330px;height:calc(100dvh - 72px)}
+#stage{position:relative;isolation:isolate;overflow:hidden;cursor:crosshair;background:linear-gradient(#201e50,#7057a2 42%,#eba8a1 66%,#3e4478 67%,#282944);--hill:#464274;--stone:#23213f;--light:#a987b7}
+#stage.praia{background:linear-gradient(#378eaf,#ffc891 65%,#57abb9 66%,#1b4b73);--hill:#337085;--stone:#353656;--light:#f5b992}
+#stage.jardim{background:linear-gradient(#145466,#4b9891 45%,#ebd787 66%,#31847e 67%,#153c43);--hill:#255561;--stone:#13323e;--light:#95c98a}
+#scene{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+#roomTitle{position:absolute;top:20px;left:20px;max-width:85%;border-radius:16px;background:#131124dc;padding:12px 20px;overflow-wrap:anywhere}
+#roomTitle h2{font-size:24px}#hint{position:absolute;bottom:15px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:13px;background:#121123b0;padding:6px 12px;border-radius:20px;pointer-events:none}
+aside{min-height:0;display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line)}
+aside>.row,aside>form{padding:14px;border-bottom:1px solid var(--line)}
+#log{overflow:auto;flex:1;padding:8px 16px;overflow-wrap:anywhere}
+.line{padding:7px 0;white-space:pre-wrap}.line b{color:#ccbdff;margin-right:6px}.private{background:#423555;border-radius:12px;padding:9px;margin:5px 0}
+#target{padding:10px 16px;background:#483c68;text-align:left}
+form button{font-size:19px}#people{max-height:21%;overflow:auto;padding:9px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+#people button{overflow-wrap:anywhere;text-align:left;padding:6px 10px;font-size:13px}
+.actor{position:absolute;transform:translate(-50%,-50%);background:none!important;border:none;padding:0;display:grid;justify-items:center;gap:5px;transition:left .25s,top .25s}
+.face{display:grid;position:relative;place-items:center;border-radius:50%;width:58px;height:58px;font:39px/1 system-ui;box-shadow:0 6px 0 #120e264d, inset 0 -5px 0 #16052229;border:2px solid #fff7}
+.face i,.face span{position:absolute;font:36px/1 system-ui}.face i{bottom:40px;transform:rotate(-12deg)}.face span{top:7px;font-size:34px}
+.tag{background:#131122de;padding:3px 9px;border-radius:20px;font-size:13px;max-width:125px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.bubble{position:absolute;bottom:calc(100% + 21px);width:max-content;max-width:min(192px,36vw);background:#fff8ed;color:#282139;border-radius:15px;padding:9px 13px;font-size:14px;overflow-wrap:anywhere;line-height:1.3;box-shadow:0 4px 12px #15142736;pointer-events:none}
+.bubble:empty{display:none}
+dialog{width:min(450px,94vw);color:inherit;background:#201f35;border:1px solid #494564;border-radius:24px;padding:25px;box-shadow:0 28px 90px #08051488;max-height:92dvh;overflow:auto}
+dialog::backdrop{background:#09071999;backdrop-filter:blur(5px)}
+dialog .row{margin-top:12px}dialog .row>*{flex:1}dialog h2+p{margin-top:12px}dialog .close{float:right;padding:5px 11px}
+#start{width:min(440px,94vw)}#start .brand{margin-bottom:16px}#start h2{font-size:34px}
+#start::backdrop{background:linear-gradient(100deg,#100c2399,#24164324);backdrop-filter:none}body:has(#start[open]) header,body:has(#start[open]) aside,body:has(#start[open]) #hint,body:has(#start[open]) #roomTitle{display:none}
+body:has(#start[open]) main{display:block;height:100dvh}body:has(#start[open]) #stage{height:100%}
+#preview{margin:28px auto 8px;display:grid;place-items:center}.room{overflow-wrap:anywhere;width:100%;text-align:left;margin-top:8px;display:flex;justify-content:space-between;gap:8px}.room small{white-space:nowrap}
+#toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:12px;background:#ffe2bd;color:#221a29;max-width:95vw;z-index:10}
+.error{color:#ffccae;overflow-wrap:anywhere}.mini{padding:6px 10px;font-size:13px}.wide{width:100%;margin-top:12px}
+@media(max-width:800px){header{padding:5px 8px;height:58px;gap:6px}header button{font-size:13px;padding:9px}header .brand{font-size:0;gap:0}header em,#status{display:none}main{grid-template-columns:100%;grid-template-rows:52% 48%;height:calc(100dvh - 58px)}.actor .face{scale:.8}.tag{max-width:83px}#roomTitle{padding:6px 10px;top:6px;left:6px}#roomTitle h2{font-size:18px}#hint{display:none}aside>.row,aside>form{padding:7px 10px}#people{max-height:50px;padding:5px}#log{font-size:14px}dialog{padding:18px}}
+</style>
+<header><div class="brand" id="logo"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M4 35h32M6 31V13l8 7 6-14 6 14 8-7v18H6zM15 31v-4a5 5 0 0 1 10 0v4"/><circle cx="20" cy="3" r="1"/></svg>Palace <em>Direto</em></div><span class="grow"></span><small id="status"></small><button id="rooms">Salas</button><button id="avatar">Avatar</button><button id="invite" class="primary">Convidar</button><button id="exit">Sair</button></header>
+<main>
+<section id="stage" aria-label="Sala, clique para mover seu avatar">
+<svg id="scene" viewBox="0 0 1200 800" preserveAspectRatio="none" aria-hidden="true">
+<defs>
+<radialGradient id="glow"><stop stop-color="#ffc791" stop-opacity=".6"/><stop offset="1" stop-color="#ffc791" stop-opacity="0"/></radialGradient>
+<linearGradient id="tiles" x2="0" y2="1"><stop stop-color="var(--light)"/><stop offset="1" stop-color="var(--stone)"/></linearGradient>
+<pattern id="stars" width="184" height="163" patternUnits="userSpaceOnUse"><g fill="#fffada"><circle cx="20" cy="39" r="1.4"/><circle cx="137" cy="107" r="2"/><circle cx="155" cy="34" r="1"/><path d="M77 83l1-6 1 6 5 1-5 1-1 6-1-6-5-1z"/></g></pattern>
+<g id="spire"><path fill="var(--stone)" d="M-25 0v-80l-6-8h6q-9-18 25-44 34 26 25 44h6l-6 8V0zM-1-130v-17h2v17"/><path fill="#ffda97" d="M-13-50v-12q5-11 10 0v12zm17 0v-12q5-11 10 0v12z"/></g>
+<g id="column" fill="var(--stone)"><path d="M-34 193H34V646H-34zM-56 167H56v36l-12 12h-88l-12-12zM-57 666v-28l18-17h78l18 17v28z"/><path fill="var(--light)" opacity=".45" d="M23 215h7v407h-7zM-55 190H55v5H-55zM-55 642H55v5H-55z"/></g>
+<g id="lantern"><path stroke="#ebb87d" stroke-width="2" d="M0 0v140"/><circle cy="161" r="91" fill="url(#glow)"/><path fill="#ffcc79" stroke="#4f3048" stroke-width="5" d="M0 123l18 21v35L0 200l-18-21v-35z"/><path fill="#fff1af" d="M0 138l8 12v23L0 184l-8-11v-23z"/></g>
+</defs>
+<path fill="url(#stars)" d="M0 0h1200v423H0z"/>
+<circle cx="790" cy="251" r="245" fill="url(#glow)"/><ellipse id="moon" cx="790" cy="251" rx="55" ry="55" fill="#fff0cd"/>
+<path fill="var(--hill)" opacity=".7" d="M0 337Q143 270 283 418T600 454Q691 416 753 441Q910 319 1200 298V532H0Z"/>
+<g opacity=".74"><use href="#spire" transform="translate(355 523) scale(1.1)"/><use href="#spire" x="430" y="515"/><use href="#spire" transform="translate(510 521) scale(.65)"/><use href="#spire" x="901" y="521"/><use href="#spire" transform="translate(973 535) scale(1.5)"/></g>
+<path fill="var(--stone)" d="M0 425Q255 387 435 485L690 529H0ZM1200 380Q1023 422 843 499L761 531H1200Z"/>
+<path d="M756 551h74m-113 10h87m-42 9h113m-154 11h79m-22 11h59m-90 9h62" stroke="#ffcfab" opacity=".65" stroke-width="4"/>
+<path fill="url(#tiles)" d="M0 628H1200V800H0Z"/>
+<path stroke="var(--stone)" stroke-width="2" opacity=".38" d="M0 652H1200M0 694H1200M0 760H1200M116 628L-310 800M276 628L-10 800M437 628L280 800M600 628V800M763 628L920 800M924 628L1210 800M1084 628L1510 800"/>
+<path fill="var(--stone)" d="M0 0H1200V309Q1070 103 980 240Q835 23 600 83Q365 23 220 240Q130 103 0 309Z"/>
+<path fill="none" stroke="#d9ab85" stroke-width="4" opacity=".65" d="M230 202Q365 8 600 67Q835 8 970 202"/>
+<use href="#column" x="220"/><use href="#column" x="980"/><use href="#lantern" x="100"/><use href="#lantern" x="1100"/>
+</svg>
+<div id="roomTitle"><h2 id="title">Átrio</h2><small id="count"></small></div><div id="actors"></div><div id="hint">Clique para mover · Clique em alguém para sussurrar</div>
+</section>
+<aside><div class="row"><h3 class="grow">Conversa</h3><button id="manage" class="mini">Gerenciar</button></div><div id="people"></div><div id="log" role="log"></div><button hidden id="target"></button><form id="chat"><input id="text" aria-label="Mensagem" placeholder="Fale na sala…" maxlength="500" autocomplete="off" required><button class="primary" aria-label="Enviar">➤</button></form></aside>
+</main>
+<dialog id="start"><div id="mark"></div><h2>Encontre sua turma</h2><p>Abra uma sala ou entre com um convite. Cada pessoa usa sua própria cópia do Palace Direto.</p>
+<label for="nick">Seu apelido</label><input id="nick" maxlength="32" placeholder="Como vão chamar você?" autocomplete="nickname">
+<label><input id="stun" type="checkbox"> Usar descoberta de rede do Google para tentar conectar pela internet</label>
+<small>Sem essa opção, prefira a mesma rede Wi-Fi. A conexão direta pode revelar seu endereço de rede ao outro participante.</small>
+<details id="advanced" style="margin-top:12px"><summary style="cursor:pointer">Redes restritas · servidor TURN</summary>
+<small>Opcional. Use um servidor de confiança com credenciais temporárias. Elas não são salvas nem incluídas no convite. O servidor pode ver endereços e volume de tráfego.</small>
+<label for="turnUrl">Endereço TURN</label><input id="turnUrl" autocomplete="off" spellcheck="false" placeholder="turns:relay.exemplo.org:443?transport=tcp">
+<label for="turnUser">Usuário</label><input id="turnUser" autocomplete="off">
+<label for="turnPass">Senha temporária</label><input id="turnPass" type="password" autocomplete="off">
+<label><input type="checkbox" id="relayOnly"> Exigir retransmissão pelo TURN</label></details>
+<button id="host" class="primary wide">Abrir meu Palace</button><button id="guest" class="wide">Tenho um convite</button><p class="error"></p></dialog>
+<dialog id="connect"><button class="close" aria-label="Fechar">×</button><h2 id="connTitle"></h2><p id="steps"></p>
+<div id="outBox"><label for="output" id="outLabel"></label><textarea id="output" readonly rows="3"></textarea><button id="copy" class="wide">Copiar código</button></div>
+<div id="inBox"><label for="input" id="inLabel"></label><textarea id="input" rows="3" placeholder="Cole o código inteiro aqui"></textarea><button id="process" class="primary wide"></button></div>
+<p id="progress" aria-live="polite"></p><p class="error"></p></dialog>
+<dialog id="list"><button class="close" aria-label="Fechar">×</button><h2>Salas</h2><div id="directory"></div><button id="create" class="primary wide">Criar sala</button><p class="error"></p></dialog>
+<dialog id="settings"><button class="close" aria-label="Fechar">×</button><h2 id="editTitle">Gerenciar</h2>
+<label for="roomName">Nome da sala</label><input id="roomName" maxlength="40">
+<label for="theme">Cenário</label><select id="theme"><option value="noite">Noite no palácio</option><option value="praia">Costa dourada</option><option value="jardim">Jardim de jade</option></select>
+<div id="rules"><label><input id="lock" type="checkbox"> Bloquear novas entradas</label>
+<label for="script">Script da sala</label><textarea id="script" maxlength="1000" rows="5" placeholder="entrada => Olá, {nome}!&#10;resposta oi => Boas-vindas!&#10;portal praia => Praia"></textarea>
+<small>Uma regra por linha. Use “entrada” para boas-vindas, “resposta oi” para responder a oi, ou “portal praia” para abrir uma sala existente com /praia. Separe a ação do resultado com =&gt;.</small>
+<button id="example" class="mini wide">Inserir exemplo de boas-vindas</button></div>
+<p class="error"></p><button id="save" class="primary wide">Salvar</button><div id="moderation"></div><button class="wide gold" id="deleteRoom">Excluir sala</button></dialog>
+<dialog id="look"><button class="close" aria-label="Fechar">×</button><h2>Seu avatar</h2><div id="preview"></div>
+<label for="name">Apelido</label><input id="name" maxlength="32"><label for="color">Cor</label><input type="color" id="color">
+<label for="face">Rosto</label><select id="face"></select><label for="hat">Chapéu</label><select id="hat"></select><label for="glasses">Óculos</label><select id="glasses"></select><button id="wear" class="primary wide">Usar este visual</button><p class="error"></p></dialog>
+<dialog id="bye"><h2>Conexão encerrada</h2><p>Você pode abrir um novo Palace ou pedir outro convite.</p><button id="again" class="wide primary">Voltar ao início</button></dialog>
+<div id="toast" role="status" hidden></div>
+<script>/*TRANSPORT*/</script>
+<script>/*ROOMS*/</script>
+<script>/*APP*/</script>
+</html>

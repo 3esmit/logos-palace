@@ -144,6 +144,7 @@ bool isRetryableDurableActionReceipt(const QString& receipt)
             || reason == QStringLiteral("height-before")
             || reason == QStringLiteral("height-after")
             || reason == QStringLiteral("wallet-height-raced")
+            || reason == QStringLiteral("unstable-height")
             || (reason.startsWith(QStringLiteral("account-"))
                 && isActionId(reason.mid(8)));
     }
@@ -449,6 +450,60 @@ QString LogosPalaceUiBackend::say(QString text)
     const QString result = modules().palace_core.say(text);
     refreshDeliveryState();
     return rememberDeliveryReceipt(result);
+}
+
+QString LogosPalaceUiBackend::whisper(QString recipientId, QString text, QString context)
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.whisper(recipientId, text, context);
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
+}
+
+QString LogosPalaceUiBackend::createCommunityRoom(QString name, QString theme)
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.createCommunityRoom(name, theme);
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
+}
+
+QString LogosPalaceUiBackend::enterCommunityRoom(QString id)
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.enterCommunityRoom(id);
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
+}
+
+QString LogosPalaceUiBackend::leaveCommunityRoom()
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.leaveCommunityRoom();
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
+}
+
+QString LogosPalaceUiBackend::forgetCommunityRoom(QString id)
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.forgetCommunityRoom(id);
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
+}
+
+QString LogosPalaceUiBackend::setAvatarLayer(QString layer, QString pixels, bool visible)
+{
+    if (!isContextReady())
+        return rememberDeliveryReceipt(unavailableReceipt());
+    const QString receipt = modules().palace_core.setAvatarLayer(layer, pixels, visible);
+    refreshDeliveryState();
+    return rememberDeliveryReceipt(receipt);
 }
 
 QString LogosPalaceUiBackend::moveAvatar(qint64 x, qint64 y)
@@ -1997,8 +2052,10 @@ void LogosPalaceUiBackend::refreshDeliveryState()
         return;
     setDeliverySessionStatus(
         modules().palace_core.deliverySessionStatus());
+    setCommunityState(modules().palace_core.communityState());
     setParticipantProjection(
         modules().palace_core.participantProjection());
+    setPrivateMessages(modules().palace_core.privateMessages());
 }
 
 void LogosPalaceUiBackend::refreshDeliveryNodeStatus()

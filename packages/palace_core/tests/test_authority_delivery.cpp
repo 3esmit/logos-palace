@@ -109,6 +109,30 @@ LOGOS_TEST(finalized_authority_rejects_unauthorized_bans_and_applies_delegated_b
     LOGOS_ASSERT_FALSE(authority.isAssetBanned("cid-test-prop", "lounge"));
 }
 
+LOGOS_TEST(room_aliases_use_the_ordered_authority_records_even_after_refresh) {
+    palace::AuthorityProjection authority;
+    auto snapshot = baseSnapshot();
+    const std::string atrium(64, 'b');
+    const std::string lounge(64, 'a');
+    snapshot.entryRoomId = atrium;
+    snapshot.rooms[0].roomId = atrium;
+    snapshot.rooms[1].roomId = lounge;
+    LOGOS_ASSERT_TRUE(authority.roomIdForAlias("atrium").empty());
+    LOGOS_ASSERT_TRUE(authority.replaceLocalCommitted(snapshot, 900));
+    LOGOS_ASSERT_EQ(authority.roomIdForAlias("atrium"), atrium);
+    LOGOS_ASSERT_EQ(authority.roomIdForAlias("lounge"), lounge);
+    LOGOS_ASSERT_TRUE(authority.roomIdForAlias("other").empty());
+    snapshot.rooms[1].roomEpoch = 21;
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(snapshot, 901));
+    LOGOS_ASSERT_EQ(authority.roomEpoch(authority.roomIdForAlias("lounge")), 21);
+    snapshot.entryRoomId = lounge;
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(snapshot, 902));
+    LOGOS_ASSERT_TRUE(authority.roomIdForAlias("lounge").empty());
+    snapshot.rooms.erase(snapshot.rooms.begin());
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(snapshot, 903));
+    LOGOS_ASSERT_TRUE(authority.roomIdForAlias("atrium").empty());
+}
+
 LOGOS_TEST(local_committed_authority_keeps_its_source_distinct_from_finality) {
     palace::AuthorityProjection authority;
 

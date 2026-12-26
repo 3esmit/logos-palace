@@ -90,6 +90,7 @@ public:
     std::string deliveryKeyFor(const std::string& userId, std::int64_t keyEpoch) const;
     const std::string& palaceId() const;
     const std::string& entryRoomId() const;
+    std::string roomIdForAlias(const std::string& alias) const;
     std::int64_t roomEpoch(const std::string& roomId) const;
     std::int64_t finalizedAt() const;
     std::int64_t committedAt() const;

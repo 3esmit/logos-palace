@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../room"
 
 Rectangle {
     id: drawer
@@ -14,8 +15,8 @@ Rectangle {
     anchors.bottom: parent.bottom
     width: Math.min(parent.width - 24, 340)
     z: 80
-    color: "#2a2119ee"
-    border.color: "#a88451"
+    color: "#f7f8fc"
+    border.color: "#dfe2ee"
 
     Flickable {
         objectName: "palaceAdminContent"
@@ -36,11 +37,11 @@ Rectangle {
                 Text {
                     Layout.fillWidth: true
                     text: "Admin"
-                    color: "#fff2cf"
+                    color: "#20243b"
                     font.bold: true
                     font.pixelSize: 20
                 }
-                Button {
+                ClassicButton {
                     objectName: "palaceAdminClose"
                     text: "Close"
                     onClicked: drawer.closed()

@@ -8,6 +8,8 @@
 
 #include "palace_authority.h"
 #include "palace_delivery.h"
+#include "palace_whisper.h"
+#include "palace_community.h"
 
 namespace palace {
 
@@ -64,10 +66,28 @@ struct DeliverySessionTransition {
     std::vector<DeliverySessionCommand> commands;
 };
 
+struct DeliveryRecentSpeech {
+    std::string id;
+    std::string text;
+    std::uint64_t order = 0;
+    std::int64_t expiresAt = 0;
+    std::int64_t createdAt = 0;
+};
+
+struct DeliveryDrawing {
+    std::string mode;
+    int color = 0;
+    int width = 0;
+    std::string points;
+    std::uint64_t order = 0;
+    std::int64_t expiresAt = 0;
+};
+
 struct DeliveryParticipantProjectionV1 {
     std::string userId;
     bool present = false;
     std::string displayName;
+    std::int64_t keyEpoch = -1;
     std::int64_t presenceExpiresAt = 0;
     bool hasMotion = false;
     std::int64_t motionX = 0;
@@ -76,6 +96,13 @@ struct DeliveryParticipantProjectionV1 {
     std::string speech;
     std::int64_t speechExpiresAt = 0;
     std::set<std::string> propIds;
+    std::string face = "happy";
+    std::string faceColor = "yellow";
+    std::string speechId;
+    std::vector<DeliveryRecentSpeech> recentSpeech;
+    std::vector<DeliveryDrawing> drawings;
+    AvatarLayers avatar;
+    CommunityRoom community;
 };
 
 struct DeliverySessionReceive {
@@ -103,6 +130,7 @@ public:
     bool configure(const DeliverySessionConfigV1& config);
     bool hasConfiguration() const;
     bool configurationMatchesAuthority() const;
+    bool matchesRoomAlias(const std::string& alias) const;
     const DeliverySessionConfigV1& configuration() const;
     DeliverySessionTransition switchRoom(const std::string& roomId,
                                          std::int64_t roomEpoch);
@@ -133,6 +161,12 @@ public:
                                       std::int64_t lifetimeSeconds,
                                       const DeliverySignatureSigner& signer,
                                       const DeliverySignatureVerifier& verifier);
+    DeliverySessionTransition publishWhisper(const std::string& requestId,
+        const std::string& recipientId, const std::string& text, const std::string& context,
+        std::int64_t now, std::int64_t lifetimeSeconds, const PalaceDeliveryIdentity& identity,
+        const DeliverySignatureVerifier& verifier);
+    std::vector<DeliveryPrivateSpeech> privateInbox(const PalaceDeliveryIdentity& identity,
+                                                   std::int64_t now) const;
     bool messageSent(const std::string& requestId);
     bool messagePropagated(const std::string& requestId);
     bool messageError(const std::string& requestId, std::int64_t now);
@@ -145,6 +179,7 @@ public:
                                    std::int64_t now,
                                    const DeliverySignatureVerifier& verifier);
     void expireTransient(std::int64_t now);
+    std::string encodePresence(SocialPresence profile) const;
     std::vector<DeliveryParticipantProjectionV1> participantSnapshot() const;
 
     // Versioned, deterministic restart state. Live participant presence,
@@ -167,6 +202,7 @@ private:
     };
 
     DeliveryPolicy policy(std::int64_t now) const;
+    DeliverySessionTransition bindRoom(const std::string& roomId, std::int64_t roomEpoch);
     DeliverySessionTransition subscribeIfReady();
     DeliverySessionCommand subscribeCommand() const;
     DeliverySessionCommand sendCommand(const std::string& requestId,
@@ -181,7 +217,7 @@ private:
     bool drainPendingIngress(const std::string& senderKey,
                              const DeliveryPolicy& currentPolicy);
     void clearPendingIngress();
-    bool apply(const PalaceDeliveryEnvelopeV1& envelope);
+    bool apply(const PalaceDeliveryEnvelopeV1& envelope, std::int64_t now);
 
     const AuthorityProjection& m_authority;
     DeliverySessionConfigV1 m_config;
@@ -196,6 +232,9 @@ private:
     std::map<std::string, std::string> m_allowedProps;
     std::map<std::string, OutboxEntry> m_outbox;
     std::map<std::string, DeliveryParticipantProjectionV1> m_participants;
+    std::vector<PalaceDeliveryEnvelopeV1> m_whispers;
+    std::uint64_t m_speechOrder = 0;
+    std::uint64_t m_drawingOrder = 0;
     std::map<std::string, std::map<std::uint64_t, PendingIngressEntry>>
         m_pendingIngress;
     std::size_t m_pendingIngressCount = 0;

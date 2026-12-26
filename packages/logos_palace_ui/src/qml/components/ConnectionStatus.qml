@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 Rectangle {
     id: statusBar
@@ -14,26 +15,48 @@ Rectangle {
     property string doorPhase: "idle"
 
     objectName: "palaceConnectionStatus"
-    color: "#d4d0c8"
-    border.color: "#808080"
-    height: 16
+    readonly property string summary: (ready ? "Delivery " + deliveryState : "Connecting")
+        + "   ·   " + peerCount + (peerCount === 1 ? " peer" : " peers")
+        + "   ·   Sync " + syncState + "   ·   Storage " + storageState
+        + "   ·   LEZ " + (lezReady ? "ok" : "off") + "   ·   Palace " + palaceState
+        + (localDevelopment ? "   ·   Local development" : "")
+        + "   ·   Door " + doorPhase
 
+    color: "#f7f8fc"
+    implicitHeight: 24
+    Accessible.name: summary
+    ToolTip.visible: statusHover.hovered && statusText.truncated
+    ToolTip.delay: 400
+    ToolTip.text: summary
+    HoverHandler { id: statusHover }
+
+    Rectangle {
+        anchors.top: parent.top
+        width: parent.width
+        height: 1
+        color: "#dfe2ee"
+    }
+    Rectangle {
+        id: indicator
+        anchors.left: parent.left
+        anchors.leftMargin: 12
+        anchors.verticalCenter: parent.verticalCenter
+        width: 7
+        height: 7
+        radius: width / 2
+        color: statusBar.ready && statusBar.deliveryState === "online" ? "#248565" : "#aa772d"
+    }
     Text {
-        anchors.fill: parent
-        anchors.leftMargin: 4
-        anchors.rightMargin: 4
-        verticalAlignment: Text.AlignVCenter
+        id: statusText
+        anchors.left: indicator.right
+        anchors.leftMargin: 7
+        anchors.right: parent.right
+        anchors.rightMargin: 12
+        anchors.verticalCenter: parent.verticalCenter
         elide: Text.ElideRight
-        font.pixelSize: 9
-        color: "#222222"
-        text: (statusBar.ready ? "Delivery " + statusBar.deliveryState
-                               : "Connecting")
-            + " · peers " + statusBar.peerCount
-            + " · sync " + statusBar.syncState
-            + " · Storage " + statusBar.storageState
-            + " · LEZ " + (statusBar.lezReady ? "ok" : "off")
-            + " · Palace " + statusBar.palaceState
-            + (statusBar.localDevelopment ? " · local development" : "")
-            + " · door " + statusBar.doorPhase
+        font.pixelSize: 11
+        textFormat: Text.PlainText
+        color: "#626980"
+        text: statusBar.summary
     }
 }

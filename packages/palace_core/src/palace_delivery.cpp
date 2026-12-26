@@ -1,6 +1,8 @@
 #include "palace_delivery.h"
 
 #include "palace_sha256.h"
+#include "palace_whisper.h"
+#include "palace_community.h"
 
 #include <algorithm>
 #include <charconv>
@@ -161,16 +163,22 @@ bool readLengthField(const std::string& encoded,
         && readFieldSeparator(encoded, cursor);
 }
 
-bool payloadAllowed(const PalaceDeliveryEnvelopeV1& envelope, const DeliveryPolicy& policy)
+bool payloadAllowed(const PalaceDeliveryEnvelopeV1& envelope, const DeliveryPolicy& policy,
+                    const DeliverySignatureVerifier& verifier)
 {
     switch (envelope.kind) {
-    case DeliveryKind::PresenceHello:
-        return isText(envelope.payload, 256U);
+    case DeliveryKind::PresenceHello: {
+        SocialPresence profile;
+        return SocialPresence::decode(envelope.payload, policy, profile)
+            && (profile.room.id.empty() || profile.room.verified(policy, verifier));
+    }
     case DeliveryKind::PresenceBye:
     case DeliveryKind::AuthorityRefreshNotice:
         return envelope.payload.empty();
     case DeliveryKind::Motion:
         return parseMotion(envelope.payload);
+    case DeliveryKind::Whisper:
+        return parseWhisperAddress(envelope.payload).has_value();
     case DeliveryKind::Speech:
         return isText(envelope.payload, 280U);
     case DeliveryKind::WearProp: {
@@ -241,7 +249,7 @@ DeliveryEnvelopeDecode decodeDeliveryEnvelope(const std::string& encoded)
         return decodeReject("invalid-envelope-encoding");
     }
     if (kind < static_cast<int>(DeliveryKind::PresenceHello)
-        || kind > static_cast<int>(DeliveryKind::AuthorityRefreshNotice)) {
+        || kind > static_cast<int>(DeliveryKind::Whisper)) {
         return decodeReject("invalid-envelope-kind");
     }
     envelope.kind = static_cast<DeliveryKind>(kind);
@@ -297,7 +305,7 @@ DeliveryValidation DeliveryIngress::validate(
                                                envelope.signature)) {
         return reject("bad-signature-or-key-binding");
     }
-    if (!payloadAllowed(envelope, policy))
+    if (!payloadAllowed(envelope, policy, verifier))
         return reject("invalid-or-banned-payload");
 
     const std::string key = senderKey(envelope);

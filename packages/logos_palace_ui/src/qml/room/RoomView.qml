@@ -1,64 +1,117 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
     id: roomView
-
     required property Item app
+    readonly property real canvasWidth: roomCanvas.width
+    readonly property real canvasHeight: roomCanvas.height
+    readonly property bool drawingActive: app.drawOpen && app.showDrawings
 
     objectName: "palaceRoomView"
     Layout.fillWidth: true
     Layout.fillHeight: true
     enabled: app.roomUsable
+    clip: true
+    Accessible.name: "Room. Use the arrow keys to move, Tab to chat."
+    Keys.onPressed: function(event) {
+        if (!activeFocus)
+            return
+        if (event.key === Qt.Key_Tab || event.key === Qt.Key_Return)
+            app.focusChat()
+        else if (event.key === Qt.Key_Left)
+            app.nudge(-1, 0)
+        else if (event.key === Qt.Key_Right)
+            app.nudge(1, 0)
+        else if (event.key === Qt.Key_Up)
+            app.nudge(0, -1)
+        else if (event.key === Qt.Key_Down)
+            app.nudge(0, 1)
+        else
+            return
+        event.accepted = true
+    }
 
     Rectangle {
+        anchors.fill: parent
+        color: "#172334"
+        border.color: roomView.activeFocus ? "#77bcff" : "#344963"
+        border.width: 2
+    }
+
+    Image {
+        id: roomBackground
+        objectName: "palaceRoomBackground"
+        anchors.fill: parent
+        source: /^[0-9a-f]{64}$/.test(roomView.app.roomBackgroundHandle)
+            ? "image://basecamp-verified/" + roomView.app.roomBackgroundHandle : ""
+        fillMode: Image.PreserveAspectFit
+        smooth: true
+    }
+
+    Rectangle {
+        objectName: "palaceRoomBackgroundPlaceholder"
+        anchors.fill: parent
+        color: "#263951"
+        visible: roomBackground.status !== Image.Ready
+        Text {
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+            text: roomBackground.status === Image.Loading ? "Loading verified background…"
+                : "Room background unavailable"
+            color: "#c7d9ee"
+            font.pixelSize: 12
+            elide: Text.ElideRight
+        }
+    }
+
+    Rectangle {
+        objectName: "palaceCommunityTint"
+        anchors.fill: parent
+        color: {
+            switch (roomView.app.communityTheme) {
+            case "dusk": return "#51bb4d24"
+            case "ocean": return "#550660ad"
+            case "forest": return "#56084f31"
+            case "plum": return "#57842e99"
+            default: return "transparent"
+            }
+        }
+    }
+
+    Item {
         id: roomCanvas
         objectName: "palaceRoomCanvas"
-        anchors.fill: parent
-        color: "#312a24"
-        border.color: "#404040"
-        border.width: 1
-        clip: true
-
-        Image {
-            id: roomBackground
-            objectName: "palaceRoomBackground"
-            anchors.fill: parent
-            source: roomView.app.roomBackgroundHandle.length === 64
-                ? "image://basecamp-verified/"
-                  + roomView.app.roomBackgroundHandle : ""
-            fillMode: Image.PreserveAspectCrop
-            smooth: false
-        }
-        Rectangle {
-            objectName: "palaceRoomBackgroundPlaceholder"
-            anchors.fill: parent
-            color: "#3a342c"
-            visible: roomBackground.status !== Image.Ready
-        }
-        Rectangle {
-            anchors.fill: parent
-            color: "#1b130d"
-            opacity: roomBackground.status === Image.Ready ? 0.12 : 0
-        }
+        anchors.centerIn: parent
+        width: roomBackground.status === Image.Ready ? roomBackground.paintedWidth : parent.width
+        height: roomBackground.status === Image.Ready ? roomBackground.paintedHeight : parent.height
 
         MouseArea {
             objectName: "palaceRoomMoveSurface"
             anchors.fill: parent
             z: 2
-            enabled: roomView.app.ready
+            enabled: !roomView.drawingActive
             acceptedButtons: Qt.LeftButton
             onClicked: function(mouse) {
                 var coordinate = roomView.app.canvasPixelsToProtocol(
                     mouse.x, mouse.y)
                 roomView.app.moveAvatar(coordinate.x, coordinate.y)
+                roomView.app.focusChatWhenUnobstructed()
             }
+        }
+
+        DrawingLayer {
+            anchors.fill: parent
+            app: roomView.app
+            z: 3
         }
 
         Item {
             objectName: "palaceParticipants"
             anchors.fill: parent
+            enabled: !roomView.drawingActive
             z: 4
 
             Repeater {
@@ -79,62 +132,36 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: roomView.app.roomCanvasDoorBottomMargin
-            width: 154
+            width: 150
             height: roomView.app.roomCanvasDoorHeight
-            text: roomView.app.roomTitle !== "Atrium"
-                ? "Door to Atrium"
-                : (roomView.app.doorBlocked
-                   ? "Door finalizing…" : "Door to Lounge")
+            text: roomView.app.doorLabel
             font.bold: true
             font.pixelSize: 12
             Accessible.name: text
-            enabled: roomView.app.ready
-                && (roomView.app.roomTitle !== "Atrium"
-                    || !roomView.app.doorBlocked)
+            enabled: roomView.app.canUseDoor
             z: 10
-            ToolTip.visible: hovered
-            ToolTip.text: text
-
             background: Rectangle {
-                radius: 5
-                color: roomDoor.down ? "#74421f" : "#9a6030"
-                border.color: "#f3cf8a"
-                border.width: 2
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 28
-                    height: parent.height - 12
-                    radius: 2
-                    color: "#4d2918"
-                    border.color: "#e3b76a"
-                }
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 29
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 5
-                    height: 5
-                    radius: 3
-                    color: "#f9db79"
-                }
+                radius: 14
+                color: roomDoor.down ? "#5646d9" : "#ee282443"
+                border.color: roomDoor.hovered || roomDoor.visualFocus ? "#ffe595" : "white"
+                border.width: roomDoor.hovered || roomDoor.visualFocus ? 2 : 1
             }
             contentItem: Text {
-                anchors.left: parent.left
-                anchors.leftMargin: 44
-                anchors.right: parent.right
-                anchors.rightMargin: 8
-                anchors.verticalCenter: parent.verticalCenter
-                text: roomDoor.text
-                color: "#fff8e7"
+                text: roomDoor.enabled ? roomDoor.text + "  →" : roomDoor.text
+                color: "white"
                 font: roomDoor.font
-                wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
             }
-            onClicked: roomView.app.selectFixedRoom(
-                roomView.app.roomTitle === "Atrium" ? "lounge" : "atrium")
+            onClicked: roomView.app.takeDoor()
         }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "transparent"
+        border.color: "#77bcff"
+        border.width: 2
+        visible: roomView.activeFocus
     }
 }

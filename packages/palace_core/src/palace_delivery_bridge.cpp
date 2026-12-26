@@ -1,4 +1,5 @@
 #include "palace_delivery_bridge.h"
+#include "palace_sha256.h"
 
 #include <algorithm>
 #include <cctype>
@@ -52,6 +53,34 @@ std::optional<DeliveryNativeNodeState> parseDeliveryNativeNodeStateName(
     if (value == "initializing" || value == "destroying")
         return DeliveryNativeNodeState::Unknown;
     return std::nullopt;
+}
+
+void DeliveryLocalEchoes::remember(const DeliverySessionCommand& sent, std::int64_t expiresAt)
+{
+    if (m_pending.size() == 256)
+        m_pending.pop_front();
+    m_pending.push_back({crypto::sha256Hex(lengthEncoded(sent.contentTopic)
+        + std::string(sent.payload.begin(), sent.payload.end())), expiresAt});
+}
+
+bool DeliveryLocalEchoes::take(const std::string& topic,
+                               const std::vector<std::uint8_t>& payload, std::int64_t now)
+{
+    if (m_pending.empty())
+        return false;
+    const auto digest = crypto::sha256Hex(lengthEncoded(topic)
+        + std::string(payload.begin(), payload.end()));
+    for (auto it = m_pending.begin(); it != m_pending.end();) {
+        if (it->expiresAt < now) {
+            it = m_pending.erase(it);
+        } else if (it->digest == digest) {
+            m_pending.erase(it);
+            return true;
+        } else {
+            ++it;
+        }
+    }
+    return false;
 }
 
 DeliveryRequestCorrelation::DeliveryRequestCorrelation(

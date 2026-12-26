@@ -1,0 +1,70 @@
+name: Palace Direto desktop
+
+on:
+  push:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/direct-desktop.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/direct-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: direct-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    name: Palace Direto / ${{ matrix.platform }} / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, platform: linux, arch: x64 }
+          - { runner: windows-2025, platform: win, arch: x64 }
+          - { runner: macos-15, platform: mac, arch: arm64 }
+          - { runner: macos-15, platform: mac, arch: x64 }
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci --no-fund --no-audit
+      - run: npm test
+      - name: Test native window and invite handling (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run smoke
+      - name: Test native window and invite handling
+        if: runner.os != 'Linux'
+        run: npm run smoke
+      - name: Package for ${{ matrix.platform }} ${{ matrix.arch }}
+        run: npm run package -- --${{ matrix.platform }} --${{ matrix.arch }}
+      - name: Check installers and compute hashes
+        run: node verify.cjs
+      - name: Upload installable packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: Palace-Direto-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            desktop/dist/*.deb
+            desktop/dist/*.AppImage
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+            desktop/dist/SHA256SUMS
+            desktop/README.md
+          compression-level: 0
+          if-no-files-found: error

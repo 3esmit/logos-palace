@@ -3,6 +3,8 @@ project(PalaceCoreTests LANGUAGES CXX)
 
 include(LogosTest)
 find_package(OpenSSL REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PalaceSodium REQUIRED IMPORTED_TARGET libsodium)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network)
 find_package(Threads REQUIRED)
 
@@ -15,6 +17,9 @@ logos_test(
         ../src/palace_authority.cpp
         ../src/palace_delivery.cpp
         ../src/palace_delivery_session.cpp
+        ../src/palace_whisper.cpp
+        ../src/palace_community.cpp
+        ../src/palace_social_store.cpp
         ../src/palace_delivery_bridge.cpp
         fixtures/palace_delivery_acceptance_fixture.cpp
         ../src/palace_callback_lifetime.h
@@ -57,6 +62,9 @@ logos_test(
         test_initial_authoring.cpp
         test_authority_delivery.cpp
         test_delivery_session.cpp
+        test_whisper.cpp
+        test_community.cpp
+        test_social_store.cpp
         test_delivery_bridge.cpp
         test_callback_lifetime.cpp
         test_projection_store.cpp
@@ -99,7 +107,7 @@ logos_test(
 target_link_libraries(
     palace_core_contract_tests
     PRIVATE
-        OpenSSL::Crypto
+        OpenSSL::Crypto PkgConfig::PalaceSodium
         Qt6::Core
         Qt6::Gui
         Qt6::Network

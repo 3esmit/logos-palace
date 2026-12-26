@@ -16,11 +16,11 @@ export function clampNonNegative(value) {
  * roomX/roomY layout so clicking an avatar position is stable round-trip.
  */
 export function canvasPixelsToProtocol(pixelX, pixelY, canvasWidth, canvasHeight) {
-  const horizontalInset = 100;
-  const topInset = 104;
-  const verticalInset = 270;
-  const width = Number(canvasWidth);
-  const height = Number(canvasHeight);
+  const width = Number(canvasWidth) || 0;
+  const height = Number(canvasHeight) || 0;
+  const horizontalInset = Math.round(Math.min(100, width * 0.13));
+  const topInset = Math.round(Math.min(104, height * 0.22));
+  const verticalInset = topInset + Math.round(Math.min(112, height * 0.3));
   const x = Number(pixelX);
   const y = Number(pixelY);
   const usableWidth = Math.max(

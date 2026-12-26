@@ -4,20 +4,21 @@ import QtQuick.Layouts
 ColumnLayout {
     required property Item app
     visible: app.onboardingMode === "create"
-    spacing: 4
+    Layout.fillWidth: true
+    spacing: 6
 
     Text {
         Layout.fillWidth: true
         text: "Create Palace"
-        color: "#2b2016"
+        color: "#20243b"
         font.bold: true
-        font.pixelSize: 14
+        font.pixelSize: 24
     }
     Text {
         Layout.fillWidth: true
         text: "Choose a title, then prepare the Atrium and Lounge rooms."
-        color: "#463b2d"
+        color: "#626980"
         wrapMode: Text.Wrap
-        font.pixelSize: 11
+        font.pixelSize: 14
     }
 }

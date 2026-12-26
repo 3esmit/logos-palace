@@ -66,6 +66,8 @@ public:
     const std::string& displayName() const;
     std::int64_t deliveryKeyEpoch() const;
 
+    std::string encryptWhisperBox(const std::string& peerKey, const std::string& plaintext) const;
+    std::optional<std::string> decryptWhisperBox(const std::string& peerKey, const std::string& ciphertext) const;
     std::string publicKey() const override;
     std::string sign(const std::string& canonicalEnvelope) const override;
 

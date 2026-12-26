@@ -47,6 +47,12 @@ public:
                           QString roomId,
                           qint64 roomEpoch) override;
     QString say(QString text) override;
+    QString whisper(QString recipientId, QString text, QString context) override;
+    QString createCommunityRoom(QString name, QString theme) override;
+    QString enterCommunityRoom(QString id) override;
+    QString leaveCommunityRoom() override;
+    QString forgetCommunityRoom(QString id) override;
+    QString setAvatarLayer(QString layer, QString pixels, bool visible) override;
     QString moveAvatar(qint64 x, qint64 y) override;
     QString wearProp(QString propId) override;
     QString removeProp(QString propId) override;

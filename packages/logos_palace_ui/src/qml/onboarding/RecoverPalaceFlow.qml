@@ -4,20 +4,21 @@ import QtQuick.Layouts
 ColumnLayout {
     required property Item app
     visible: app.onboardingMode === "recover"
-    spacing: 4
+    Layout.fillWidth: true
+    spacing: 6
 
     Text {
         Layout.fillWidth: true
         text: "Recover Palace"
-        color: "#2b2016"
+        color: "#20243b"
         font.bold: true
-        font.pixelSize: 14
+        font.pixelSize: 24
     }
     Text {
         Layout.fillWidth: true
         text: "Reconnect this profile to its existing Palace and retained Storage catalog."
-        color: "#463b2d"
+        color: "#626980"
         wrapMode: Text.Wrap
-        font.pixelSize: 11
+        font.pixelSize: 14
     }
 }

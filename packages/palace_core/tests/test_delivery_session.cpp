@@ -485,6 +485,242 @@ LOGOS_TEST(delivery_session_validates_before_live_projection_mutation) {
     LOGOS_ASSERT_TRUE(session.participantSnapshot().empty());
 }
 
+LOGOS_TEST(delivery_session_peers_project_face_changes_from_authenticated_room_speech) {
+    using palace::DeliveryKind;
+    palace::AuthorityProjection authority;
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(authoritySnapshot(), 1000));
+    palace::PalaceDeliverySession sender(authority), peer(authority);
+    auto peerConfig = sessionConfig();
+    peerConfig.senderUserId = "bob";
+    peerConfig.senderKeyEpoch = 2;
+    LOGOS_ASSERT_TRUE(sender.configure(sessionConfig()));
+    LOGOS_ASSERT_TRUE(peer.configure(peerConfig));
+    bringOnline(sender);
+    bringOnline(peer);
+    CanonicalSigner signer("carol-key");
+    CanonicalVerifier verifier;
+    unsigned requestIndex = 0;
+    const auto publish = [&](DeliveryKind kind, const std::string& payload) {
+        const auto id = "send-" + std::to_string(++requestIndex);
+        const std::int64_t now = 1050 + requestIndex;
+        const auto result = sender.publish(id, kind, payload, now, 60, signer, verifier);
+        LOGOS_ASSERT_EQ(result.reason, "send-message");
+        LOGOS_ASSERT_EQ(result.commands.size(), std::size_t(1));
+        const auto& message = result.commands.front();
+        LOGOS_ASSERT_TRUE(sender.receive(message.contentTopic, message.payload, now, verifier).accepted);
+        LOGOS_ASSERT_TRUE(peer.receive(message.contentTopic, message.payload, now, verifier).accepted);
+        LOGOS_ASSERT_TRUE(sender.messagePropagated(id));
+    };
+
+    publish(DeliveryKind::PresenceHello, "Carol");
+    LOGOS_ASSERT_EQ(peer.participantSnapshot().at(0).face, "happy");
+    LOGOS_ASSERT_EQ(peer.participantSnapshot().at(0).faceColor, "yellow");
+    publish(DeliveryKind::Speech, "hello");
+    publish(DeliveryKind::Speech, "/face sad lilac");
+    LOGOS_ASSERT_EQ(peer.participantSnapshot().at(0).face, "sad");
+    const std::pair<const char*, const char*> emoticons[] = {
+        {":)", "happy"}, {")", "happy"}, {":(", "sad"}, {"(", "sad"},
+        {":|", "neutral"}, {"|", "neutral"}, {";)", "wink"}, {";", "wink"},
+        {":[", "angry"}, {"[", "angry"}};
+    for (const auto& [symbol, face] : emoticons) {
+        publish(DeliveryKind::Speech, symbol);
+        const auto participant = peer.participantSnapshot().at(0);
+        LOGOS_ASSERT_EQ(participant.face, face);
+        LOGOS_ASSERT_EQ(participant.face, sender.participantSnapshot().at(0).face);
+        LOGOS_ASSERT_EQ(participant.faceColor, "lilac");
+        LOGOS_ASSERT_EQ(participant.speech, "hello");
+        LOGOS_ASSERT_EQ(participant.recentSpeech.size(), std::size_t(1));
+    }
+    for (const auto& text : {"/face wink red", "/face grin blue", "/face sad",
+                             "/face sad  lilac", "/face sad blue ", ":) hello"}) {
+        publish(DeliveryKind::Speech, text);
+        const auto participant = peer.participantSnapshot().at(0);
+        LOGOS_ASSERT_EQ(participant.speech, text);
+        LOGOS_ASSERT_EQ(participant.face, "angry");
+        LOGOS_ASSERT_EQ(participant.faceColor, "lilac");
+    }
+    publish(DeliveryKind::Motion, "x=100;y=90");
+    LOGOS_ASSERT_EQ(peer.participantSnapshot().at(0).speech, ":) hello");
+    publish(DeliveryKind::Speech, "^BRB");
+    publish(DeliveryKind::Motion, "x=100;y=90");
+    const auto moved = peer.participantSnapshot().at(0);
+    LOGOS_ASSERT_TRUE(moved.speech.empty());
+    LOGOS_ASSERT_TRUE(moved.speechId.empty());
+    LOGOS_ASSERT_EQ(moved.recentSpeech.back().text, "^BRB");
+
+    publish(DeliveryKind::PresenceBye, "");
+    LOGOS_ASSERT_TRUE(peer.participantSnapshot().empty());
+    publish(DeliveryKind::PresenceHello, "Carol");
+    const auto returned = peer.participantSnapshot().at(0);
+    LOGOS_ASSERT_EQ(returned.face, "happy");
+    LOGOS_ASSERT_EQ(returned.faceColor, "yellow");
+    LOGOS_ASSERT_TRUE(returned.recentSpeech.empty());
+}
+
+LOGOS_TEST(delivery_session_peers_share_only_live_author_owned_drawings) {
+    using palace::DeliveryKind;
+    palace::AuthorityProjection authority;
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(authoritySnapshot(), 1000));
+    palace::PalaceDeliverySession carol(authority), bob(authority);
+    auto config = sessionConfig();
+    LOGOS_ASSERT_TRUE(carol.configure(config));
+    config.senderUserId = "bob";
+    config.senderKeyEpoch = 2;
+    LOGOS_ASSERT_TRUE(bob.configure(config));
+    bringOnline(carol);
+    bringOnline(bob);
+    std::int64_t now = 1050;
+    unsigned request = 0;
+    CanonicalVerifier verifier;
+    const auto send = [&](palace::PalaceDeliverySession& sender, DeliveryKind kind,
+                          const std::string& text, std::int64_t ttl = 60) {
+        const CanonicalSigner signer(sender.configuration().senderUserId + "-key");
+        const auto id = "drawing-" + std::to_string(++request);
+        const auto published = sender.publish(id, kind, text, now, ttl, signer, verifier);
+        LOGOS_ASSERT_EQ(published.reason, "send-message");
+        const auto& message = published.commands.at(0);
+        for (auto* peer : {&carol, &bob})
+            LOGOS_ASSERT_TRUE(peer->receive(message.contentTopic, message.payload, now, verifier).accepted);
+        LOGOS_ASSERT_TRUE(sender.messagePropagated(id));
+    };
+    send(carol, DeliveryKind::PresenceHello, "Carol", 90);
+    send(bob, DeliveryKind::PresenceHello, "Bob", 90);
+    send(carol, DeliveryKind::Speech, "look here");
+    send(carol, DeliveryKind::Speech, "/draw pen 7 9 000999");
+    send(bob, DeliveryKind::Speech, "/draw fill 0 2 000000999000999999");
+    send(carol, DeliveryKind::Speech, "/draw pen 2 5 999000", 2);
+    for (auto* peer : {&carol, &bob}) {
+        const auto people = peer->participantSnapshot();
+        const auto& polygon = people.at(0).drawings.at(0);
+        const auto& artist = people.at(1);
+        LOGOS_ASSERT_EQ(artist.userId, "carol");
+        LOGOS_ASSERT_EQ(artist.speech, "look here");
+        LOGOS_ASSERT_EQ(artist.recentSpeech.size(), std::size_t(1));
+        LOGOS_ASSERT_TRUE(people.at(0).recentSpeech.empty());
+        LOGOS_ASSERT_EQ(polygon.mode, "fill");
+        LOGOS_ASSERT_EQ(polygon.color, 0);
+        LOGOS_ASSERT_EQ(polygon.width, 2);
+        LOGOS_ASSERT_EQ(polygon.points, "000000999000999999");
+        LOGOS_ASSERT_EQ(artist.drawings.at(0).mode, "pen");
+        LOGOS_ASSERT_EQ(artist.drawings.at(0).points, "000999");
+        LOGOS_ASSERT_TRUE(artist.drawings.at(0).order < polygon.order);
+        LOGOS_ASSERT_TRUE(polygon.order < artist.drawings.at(1).order);
+        palace::PalaceDeliverySession restarted(authority);
+        LOGOS_ASSERT_TRUE(restarted.restoreCanonicalState(peer->canonicalState()));
+        LOGOS_ASSERT_TRUE(restarted.participantSnapshot().empty());
+    }
+    now += 3;
+    send(carol, DeliveryKind::Speech, "/draw undo");
+    LOGOS_ASSERT_TRUE(bob.participantSnapshot().at(1).drawings.empty());
+    LOGOS_ASSERT_EQ(bob.participantSnapshot().at(0).drawings.size(), std::size_t(1));
+    send(carol, DeliveryKind::Speech, "/draw pen 2 5 999000", 1);
+    send(bob, DeliveryKind::Speech, "/draw clear");
+    LOGOS_ASSERT_TRUE(carol.participantSnapshot().at(0).drawings.empty());
+    LOGOS_ASSERT_EQ(carol.participantSnapshot().at(1).drawings.size(), std::size_t(1));
+    now += 2;
+    carol.expireTransient(now);
+    LOGOS_ASSERT_TRUE(carol.participantSnapshot().at(1).drawings.empty());
+    for (int index = 0; index < 17; ++index)
+        send(carol, DeliveryKind::Speech, "/draw pen 1 5 " + std::to_string(100000 + index));
+    const auto strokes = bob.participantSnapshot().at(1).drawings;
+    LOGOS_ASSERT_EQ(strokes.size(), std::size_t(16));
+    LOGOS_ASSERT_EQ(strokes.front().points, "100001");
+    LOGOS_ASSERT_EQ(strokes.back().points, "100016");
+    send(carol, DeliveryKind::PresenceBye, "");
+    LOGOS_ASSERT_EQ(bob.participantSnapshot().size(), std::size_t(1));
+    send(carol, DeliveryKind::PresenceHello, "Carol", 1);
+    LOGOS_ASSERT_TRUE(bob.participantSnapshot().at(1).drawings.empty());
+    send(carol, DeliveryKind::Speech, "/draw pen 1 5 000000");
+    now += 2;
+    send(carol, DeliveryKind::PresenceHello, "Carol", 60);
+    LOGOS_ASSERT_TRUE(bob.participantSnapshot().at(1).drawings.empty());
+    send(carol, DeliveryKind::Speech, "/draw pen 1 5 000000");
+    LOGOS_ASSERT_TRUE(bob.switchRoom("lounge", 4).accepted);
+    LOGOS_ASSERT_TRUE(bob.participantSnapshot().empty());
+}
+
+LOGOS_TEST(delivery_session_requires_exact_drawing_syntax_and_signed_author) {
+    using palace::DeliveryKind;
+    palace::AuthorityProjection authority;
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(authoritySnapshot(), 1000));
+    palace::PalaceDeliverySession peer(authority);
+    LOGOS_ASSERT_TRUE(peer.configure(sessionConfig()));
+    bringOnline(peer);
+    CanonicalVerifier verifier;
+    std::uint64_t sequence = 0;
+    const auto send = [&](DeliveryKind kind, const std::string& text) {
+        return peer.receive(roomTopic(), wire(envelope("bob", "bob-key", 2, ++sequence,
+                            kind, text)), 1050, verifier);
+    };
+    LOGOS_ASSERT_TRUE(send(DeliveryKind::PresenceHello, "Bob").accepted);
+    const std::vector<std::string> malformed = {
+        "/draw", "/draw remove", "/draw clear bob", "/draw undo ", "/draw  pen 0 2 000000",
+        "/draw pen 8 2 000000", "/draw pen 00 2 000000", "/draw pen 1 3 000000",
+        "/draw pen 1 09 000000", "/draw pen 0 5", "/draw pen 0 5 12345",
+        "/draw pen 1 2 99999a", "/draw fill 1 5 111111222222", "/draw PEN 1 2 000000",
+        "/draw pen 1 2 " + std::string(246, '0'), "before /draw clear", "ordinary speech"};
+    for (const auto& text : malformed) {
+        LOGOS_ASSERT_TRUE(send(DeliveryKind::Speech, text).projectionChanged);
+        const auto author = peer.participantSnapshot().at(0);
+        LOGOS_ASSERT_EQ(author.speech, text);
+        LOGOS_ASSERT_EQ(author.recentSpeech.back().text, text);
+        LOGOS_ASSERT_TRUE(author.drawings.empty());
+    }
+    const auto maxPoints = std::string(240, '9');
+    LOGOS_ASSERT_TRUE(send(DeliveryKind::Speech, "/draw pen 7 9 " + maxPoints).projectionChanged);
+    auto forged = envelope("bob", "wrong-key", 2, sequence + 1, DeliveryKind::Speech, "/draw clear");
+    LOGOS_ASSERT_FALSE(peer.receive(roomTopic(), wire(forged), 1050, verifier).accepted);
+    LOGOS_ASSERT_EQ(peer.participantSnapshot().at(0).drawings.at(0).points, maxPoints);
+    LOGOS_ASSERT_EQ(peer.participantSnapshot().at(0).speech, "ordinary speech");
+}
+
+LOGOS_TEST(delivery_session_keeps_bounded_ordered_unexpired_speech_between_reads) {
+    using palace::DeliveryKind;
+    palace::AuthorityProjection authority;
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(authoritySnapshot(), 1000));
+    palace::PalaceDeliverySession session(authority);
+    LOGOS_ASSERT_TRUE(session.configure(sessionConfig()));
+    bringOnline(session);
+    CanonicalVerifier verifier;
+    const auto receive = [&](const std::string& sender, std::uint64_t sequence,
+                             DeliveryKind kind, const std::string& payload,
+                             std::int64_t expiresAt) {
+        auto message = envelope(sender, sender + "-key", sender == "alice" ? 1 : 2,
+                                sequence, kind, payload, 1040, expiresAt);
+        return session.receive(roomTopic(), wire(message), 1050, verifier);
+    };
+    LOGOS_ASSERT_TRUE(receive("alice", 1, DeliveryKind::PresenceHello, "Alice", 1150).accepted);
+    LOGOS_ASSERT_TRUE(receive("bob", 1, DeliveryKind::PresenceHello, "Bob", 1150).accepted);
+    for (unsigned seq = 2; seq <= 11; ++seq) {
+        if (seq == 8)
+            LOGOS_ASSERT_TRUE(receive("bob", 2, DeliveryKind::Speech, "also here", 1110).projectionChanged);
+        LOGOS_ASSERT_TRUE(receive("alice", seq, DeliveryKind::Speech, "again",
+                                  seq == 6 ? 1110 : 1100).projectionChanged);
+    }
+    const auto participants = session.participantSnapshot();
+    const auto& alice = participants.at(0);
+    const auto& bob = participants.at(1);
+    LOGOS_ASSERT_EQ(alice.recentSpeech.size(), std::size_t(8));
+    LOGOS_ASSERT_EQ(alice.recentSpeech.front().id, "atrium@9/alice@1:4");
+    LOGOS_ASSERT_EQ(alice.speechId, "atrium@9/alice@1:11");
+    LOGOS_ASSERT_EQ(alice.recentSpeech.back().id, alice.speechId);
+    LOGOS_ASSERT_EQ(alice.recentSpeech.back().createdAt, static_cast<std::int64_t>(1040));
+    LOGOS_ASSERT_TRUE(alice.recentSpeech.at(3).order < bob.recentSpeech.at(0).order);
+    LOGOS_ASSERT_TRUE(bob.recentSpeech.at(0).order < alice.recentSpeech.at(4).order);
+    LOGOS_ASSERT_FALSE(receive("alice", 11, DeliveryKind::Speech, "again", 1100).accepted);
+    session.expireTransient(1101);
+    const auto expired = session.participantSnapshot().at(0);
+    LOGOS_ASSERT_TRUE(expired.speech.empty());
+    LOGOS_ASSERT_TRUE(expired.speechId.empty());
+    LOGOS_ASSERT_EQ(expired.recentSpeech.size(), std::size_t(1));
+    LOGOS_ASSERT_EQ(expired.recentSpeech.front().id, "atrium@9/alice@1:6");
+    session.expireTransient(1111);
+    LOGOS_ASSERT_TRUE(session.participantSnapshot().at(0).recentSpeech.empty());
+    LOGOS_ASSERT_TRUE(session.participantSnapshot().at(1).recentSpeech.empty());
+    LOGOS_ASSERT_TRUE(session.switchRoom("lounge", 4).accepted);
+    LOGOS_ASSERT_TRUE(session.participantSnapshot().empty());
+}
+
 LOGOS_TEST(delivery_session_reconciles_finalized_user_ban_from_live_projection) {
     palace::AuthorityProjection authority;
     LOGOS_ASSERT_TRUE(authority.replaceFinalized(authoritySnapshot(), 1000));
@@ -565,6 +801,39 @@ LOGOS_TEST(delivery_session_reconciles_removed_prop_mapping_from_live_projection
     LOGOS_ASSERT_EQ(snapshot.size(), static_cast<std::size_t>(1));
     LOGOS_ASSERT_TRUE(snapshot.front().propIds.empty());
     LOGOS_ASSERT_FALSE(session.reconcileAuthority());
+}
+
+LOGOS_TEST(delivery_session_hello_repairs_missed_wear_and_remove_with_verified_props_only) {
+    palace::AuthorityProjection authority;
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(authoritySnapshot(), 1000));
+    palace::PalaceDeliverySession sender(authority), late(authority);
+    for (auto* session : {&sender, &late}) {
+        LOGOS_ASSERT_TRUE(session->configure(sessionConfig()));
+        session->replaceAllowedProps({{"test-prop", "cid-test-prop"}});
+        bringOnline(*session);
+    }
+    CanonicalVerifier verifier;
+    const auto deliver = [&](palace::PalaceDeliverySession& session, int sequence,
+                             palace::DeliveryKind kind, const std::string& payload) {
+        return session.receive(roomTopic(), wire(envelope(
+            "carol", "carol-key", 3, sequence, kind, payload)), 1050, verifier).projectionChanged;
+    };
+    using Kind = palace::DeliveryKind;
+    palace::SocialPresence profile;
+    profile.displayName = "Carol";
+    LOGOS_ASSERT_TRUE(deliver(sender, 1, Kind::PresenceHello, profile.encode()));
+    LOGOS_ASSERT_TRUE(deliver(sender, 2, Kind::WearProp, "test-prop"));
+    LOGOS_ASSERT_TRUE(deliver(late, 3, Kind::PresenceHello, sender.encodePresence(profile)));
+    LOGOS_ASSERT_TRUE(late.participantSnapshot().front().propIds.count("test-prop") == 1);
+    deliver(late, 4, Kind::PresenceHello, profile.encode());
+    LOGOS_ASSERT_TRUE(late.participantSnapshot().front().propIds.count("test-prop") == 1);
+    LOGOS_ASSERT_TRUE(deliver(sender, 3, Kind::RemoveProp, "test-prop"));
+    LOGOS_ASSERT_TRUE(deliver(late, 6, Kind::PresenceHello, sender.encodePresence(profile)));
+    LOGOS_ASSERT_TRUE(late.participantSnapshot().front().propIds.empty());
+    profile.wornProps.emplace().insert("unknown");
+    profile.displayName = "Carol2";
+    LOGOS_ASSERT_TRUE(deliver(late, 7, Kind::PresenceHello, profile.encode()));
+    LOGOS_ASSERT_TRUE(late.participantSnapshot().front().propIds.empty());
 }
 
 LOGOS_TEST(delivery_session_reconciles_finalized_asset_ban_from_worn_props) {
@@ -875,6 +1144,80 @@ LOGOS_TEST(delivery_session_restart_restores_sequences_outbox_not_live_presence)
     LOGOS_ASSERT_EQ(decoded.envelope.senderSequence,
                     static_cast<std::uint64_t>(3));
     std::filesystem::remove_all(directory);
+}
+
+LOGOS_TEST(delivery_room_binding_waits_for_the_projected_room_and_authority) {
+    palace::AuthorityProjection authority;
+    auto snapshot = authoritySnapshot();
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(snapshot, 1000));
+    palace::PalaceDeliverySession session(authority);
+    LOGOS_ASSERT_FALSE(session.matchesRoomAlias("atrium"));
+    LOGOS_ASSERT_TRUE(session.configure(sessionConfig()));
+    bringOnline(session);
+    LOGOS_ASSERT_TRUE(session.matchesRoomAlias("atrium"));
+    LOGOS_ASSERT_FALSE(session.matchesRoomAlias("lounge"));
+    LOGOS_ASSERT_TRUE(session.switchRoom("lounge", 4).accepted);
+    LOGOS_ASSERT_FALSE(session.matchesRoomAlias("atrium"));
+    LOGOS_ASSERT_TRUE(session.matchesRoomAlias("lounge"));
+    snapshot.rooms[1].roomEpoch = 5;
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(snapshot, 1001));
+    LOGOS_ASSERT_FALSE(session.rebindRoom("lounge", 5).accepted);
+    LOGOS_ASSERT_FALSE(session.matchesRoomAlias("lounge"));
+    LOGOS_ASSERT_TRUE(session.subscriptionResult(true).accepted);
+    LOGOS_ASSERT_TRUE(session.rebindRoom("lounge", 5).accepted);
+    LOGOS_ASSERT_TRUE(session.matchesRoomAlias("lounge"));
+    snapshot.palaceId = "palace-2";
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(snapshot, 1002));
+    LOGOS_ASSERT_FALSE(session.matchesRoomAlias("lounge"));
+}
+
+LOGOS_TEST(delivery_presence_and_chat_resume_immediately_after_returning_to_a_room) {
+    using palace::DeliveryKind;
+    palace::AuthorityProjection authority;
+    LOGOS_ASSERT_TRUE(authority.replaceFinalized(authoritySnapshot(), 1000));
+    auto peerConfig = sessionConfig();
+    peerConfig.senderUserId = "bob";
+    peerConfig.senderKeyEpoch = 2;
+    palace::PalaceDeliverySession sender(authority), observer(authority);
+    LOGOS_ASSERT_TRUE(sender.configure(sessionConfig()));
+    LOGOS_ASSERT_TRUE(observer.configure(peerConfig));
+    bringOnline(sender);
+    bringOnline(observer);
+    CanonicalVerifier verifier;
+    CanonicalSigner signer("carol-key");
+    const auto send = [&](palace::PalaceDeliverySession& participant,
+                          const std::string& id, DeliveryKind kind,
+                          const std::string& text, std::int64_t now) {
+        auto result = participant.publish(id, kind, text, now, 120, signer, verifier);
+        LOGOS_ASSERT_TRUE(result.accepted);
+        LOGOS_ASSERT_EQ(result.commands.size(), std::size_t(1));
+        LOGOS_ASSERT_TRUE(participant.messagePropagated(id));
+        return result.commands.front();
+    };
+    const auto hello = send(sender, "hello", DeliveryKind::PresenceHello, "Carol", 1050);
+    LOGOS_ASSERT_TRUE(observer.receive(roomTopic(), hello.payload, 1050, verifier).accepted);
+    const auto before = send(sender, "before", DeliveryKind::Speech, "hello", 1051);
+    LOGOS_ASSERT_TRUE(observer.receive(roomTopic(), before.payload, 1051, verifier).accepted);
+    const auto originalId = observer.participantSnapshot().at(0).speechId;
+    LOGOS_ASSERT_TRUE(sender.switchRoom("lounge", 4).accepted);
+    LOGOS_ASSERT_TRUE(sender.subscriptionResult(true).accepted);
+    const auto away = send(sender, "away", DeliveryKind::PresenceHello, "Carol", 1052);
+    LOGOS_ASSERT_FALSE(observer.receive(away.contentTopic, away.payload, 1052, verifier).accepted);
+
+    // Even a restart in Lounge must not reuse the Atrium sender's sequence.
+    palace::PalaceDeliverySession returning(authority);
+    LOGOS_ASSERT_TRUE(returning.restoreCanonicalState(sender.canonicalState()));
+    bringOnline(returning, loungeTopic());
+    LOGOS_ASSERT_TRUE(returning.switchRoom("atrium", 9).accepted);
+    LOGOS_ASSERT_TRUE(returning.subscriptionResult(true).accepted);
+    const auto back = send(returning, "back", DeliveryKind::PresenceHello, "Carol", 1053);
+    LOGOS_ASSERT_TRUE(observer.receive(roomTopic(), back.payload, 1053, verifier).accepted);
+    const auto after = send(returning, "after", DeliveryKind::Speech, "hello", 1054);
+    LOGOS_ASSERT_TRUE(observer.receive(roomTopic(), after.payload, 1054, verifier).accepted);
+    const auto person = observer.participantSnapshot().at(0);
+    LOGOS_ASSERT_TRUE(person.speechId != originalId);
+    LOGOS_ASSERT_EQ(person.recentSpeech.size(), std::size_t(2));
+    LOGOS_ASSERT_FALSE(observer.receive(roomTopic(), before.payload, 1055, verifier).accepted);
 }
 
 LOGOS_TEST(delivery_session_rebinds_when_finalized_room_epoch_advances) {

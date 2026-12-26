@@ -21,15 +21,22 @@ Item {
     property real participantMotionY:
         participant.y === null || participant.y === undefined
             ? -1 : Number(participant.y)
+    readonly property var position: app.displayedPositions[participantUserId] || participant
     property real layoutMotionX: app.protocolCoordinate(
-        participant.x, participantIndex, participantCount)
+        position.x, participantIndex, participantCount)
     property real layoutMotionY: app.protocolCoordinate(
-        participant.y, participantCount - participantIndex - 1,
+        position.y, participantCount - participantIndex - 1,
         participantCount)
     property string participantSpeech: String(participant.speech || "")
     property var participantPropList: Array.isArray(participant.props)
         ? participant.props : []
 
+    readonly property bool isSelf: participantUserId === app.localUserId
+    readonly property bool selected: participantUserId.length > 0
+        && app.selectedModerationUserId === participantUserId
+    readonly property bool whisperTarget: app.whisperOpen === true && app.whisperPeerId === participantUserId
+    opacity: app.whisperOpen && app.whisperPeerId && !isSelf && !whisperTarget ? 0.52 : 1
+    z: bubble.visible ? 2 : (selected ? 1 : 0)
     x: app.roomX(layoutMotionX) - width / 2
     y: app.roomY(layoutMotionY) - height / 2
 
@@ -47,74 +54,76 @@ Item {
     }
 
     SpeechBubble {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: remoteAvatar.top
-        anchors.bottomMargin: 9
+        id: bubble
+        participantUserId: participantView.participantUserId
+        speechId: String(participantView.participant.speechId || participantView.participantSpeech)
+        firstSeen: participantView.position.firstSeen || 0
+        clock: participantView.position.clock || null
+        muted: participantView.app.mutedUserIds.includes(participantView.participantUserId)
         text: participantView.participantSpeech
-        maximumHeight: participantView.app.roomCanvasSpeechMaximumHeight
+        textSize: Number(participantView.app.balloonTextSize) || 14
+        speed: String(participantView.app.balloonSpeed || "normal")
+        tinted: participantView.app.tintBalloons === true
+        faceFill: remoteAvatar.fill
+        canvasWidth: participantView.parent.width
+        canvasHeight: participantView.parent.height
+        centerX: participantView.x + participantView.width / 2
+        centerY: participantView.y + participantView.height / 2
+        z: 4
     }
 
-    // Classic "roundhead" presence disc (Palace default face).
     Rectangle {
-        id: remoteAvatar
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.verticalCenter: parent.verticalCenter
-        width: 54
-        height: 54
+        anchors.centerIn: remoteAvatar
+        width: remoteAvatar.width + 9
+        height: width
         radius: width / 2
-        color: "#ffe566"
-        border.color: "#222222"
         border.width: 2
+        color: "transparent"
+        border.color: participantView.isSelf ? "white" : "#76d7ff"
+        visible: participantView.selected || participantView.isSelf || participantView.whisperTarget
+    }
 
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.topMargin: 14
-            spacing: 10
-            Rectangle { width: 7; height: 9; radius: 3; color: "#111111" }
-            Rectangle { width: 7; height: 9; radius: 3; color: "#111111" }
-        }
-        Rectangle {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 12
-            width: 18
-            height: 9
-            radius: 9
-            color: "transparent"
-            border.color: "#111111"
-            border.width: 2
-        }
-        Text {
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 6
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "ᴗ"
-            color: "#111111"
-            font.pixelSize: 16
-            font.bold: true
-        }
-        Rectangle {
-            anchors.centerIn: parent
-            width: parent.width + 10
-            height: parent.height + 10
-            radius: width / 2
-            color: "transparent"
-            border.width: 2
-            border.color: participantView.app.selectedModerationUserId
-                === participantView.participantUserId
-                ? "#2b6aa4" : "transparent"
-        }
+    Roundhead {
+        id: remoteAvatar
+        objectName: "palaceRoundhead"
+        anchors.centerIn: parent
+        width: 48
+        height: 48
+        expression: String(participantView.participant.face || "happy")
+        faceColor: String(participantView.participant.faceColor || "yellow")
+    }
+
+    AvatarArt {
+        objectName: "palaceAvatarArt"
+        anchors.horizontalCenter: remoteAvatar.horizontalCenter
+        y: remoteAvatar.y - 9
+        width: 64
+        height: 76
+        layers: participantView.participant.avatarLayers || ({})
+        hiddenLayers: participantView.participant.hiddenLayers || []
     }
 
     MouseArea {
         objectName: "palaceParticipantSelect"
         anchors.fill: remoteAvatar
         enabled: participantView.participantUserId.length > 0
-        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-        acceptedButtons: Qt.LeftButton
-        onClicked: participantView.app.selectedModerationUserId
-            = participantView.participantUserId
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        cursorShape: Qt.PointingHandCursor
+        onClicked: function(mouse) {
+            if (participantView.isSelf) {
+                participantView.app.faceOpen = !participantView.app.faceOpen
+            } else if (mouse.button === Qt.RightButton) {
+                participantView.app.selectedModerationUserId = participantView.participantUserId
+                participantView.app.userListOpen = true
+            } else {
+                participantView.app.selectedModerationUserId = participantView.selected
+                    ? "" : participantView.participantUserId
+                if (participantView.whisperTarget)
+                    participantView.app.whisperOpen = false
+                else
+                    participantView.app.openWhisper(participantView.participantUserId)
+            }
+        }
     }
 
     Item {
@@ -141,7 +150,7 @@ Item {
             ? remoteAvatar.x + remoteAvatar.width
             : (String(activeProp.layer) === "back"
                ? remoteAvatar.x
-               : remoteAvatar.x + remoteAvatar.width)
+               : remoteAvatar.x + remoteAvatar.width / 2)
         property real targetY: String(activeProp.layer) === "head"
             ? remoteAvatar.y + 8
             : (String(activeProp.layer) === "body"
@@ -185,19 +194,26 @@ Item {
     }
 
     Rectangle {
+        objectName: "palaceNameTag"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: remoteAvatar.bottom
-        anchors.topMargin: 6
-        width: Math.min(120, participantName.implicitWidth + 18)
-        height: 24
-        radius: 12
-        color: "#211a14dd"
-
+        anchors.topMargin: participantView.participant.avatarLayers?.body
+            && !(participantView.participant.hiddenLayers || []).includes("body") ? 20 : 5
+        width: Math.min(134, participantName.implicitWidth + 16)
+        height: 22
+        radius: 3
+        color: participantView.isSelf ? "#eb183c70" : "#e0121926"
+        visible: participantView.app.showNames
+        z: 2
         Text {
             id: participantName
             anchors.centerIn: parent
-            text: participantView.participantDisplayName
-            color: "#fff2cf"
+            width: parent.width - 12
+            text: participantView.participantDisplayName + (participantView.isSelf ? " (you)" : "")
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
+            color: "white"
             font.pixelSize: 12
             font.bold: true
         }

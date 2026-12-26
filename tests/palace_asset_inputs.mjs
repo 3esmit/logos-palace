@@ -150,8 +150,10 @@ function validateAssetEntry(entry, index) {
         || !/^[a-z][a-z0-9_-]{0,63}$/.test(entry.assignment.propId)
         || !Number.isSafeInteger(entry.assignment.anchorX)
         || entry.assignment.anchorX < 0
+        || entry.assignment.anchorX >= entry.outputDimensions[0]
         || !Number.isSafeInteger(entry.assignment.anchorY)
         || entry.assignment.anchorY < 0
+        || entry.assignment.anchorY >= entry.outputDimensions[1]
         || !["head", "body", "hand", "back"].includes(
           entry.assignment.layer,
         )
