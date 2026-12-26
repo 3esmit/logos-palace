@@ -1,5 +1,5 @@
 // Two fresh browsers on different runners. The temporary fragment is passed
-// only between jobs. Keep it and network addresses out of the public report.
+// between jobs is disposable. Never run this with a real invitation.
 import {createHash,randomBytes} from 'node:crypto';
 import {chromium} from 'playwright';
 const secret=process.env.PAIR_TOKEN;
@@ -16,10 +16,18 @@ try {
   const token=randomBytes(32).toString('hex');
   // A disposable token's idempotent cleanup checks authorization without
   // creating any session. Load the client only after deployment is ready.
+  let readySince=0;
   for (let i=0;;i++){
     const res=await page.request.post(origin+'/signal',{data:{group,token,op:'done'}});
-    if(res.ok())break;
-    if(res.status()!==403||i>=80)throw Error('session authorization timeout');
+    // Different edges can briefly serve the preceding deployment.
+    if(res.ok()) {
+      readySince ||= Date.now();
+      if(Date.now()-readySince>=30000)break;
+    } else {
+      if(res.status()!==403)throw Error('session authorization failure');
+      readySince=0;
+    }
+    if(i>=80)throw Error('session authorization timeout');
     await page.waitForTimeout(5000);
   }
   page.on('pageerror',e=>console.log('Browser error',e.name));
@@ -30,13 +38,38 @@ try {
     if(!res.ok()||op!=='poll'&&op!=='check'||data.list?.length||data.answer)
       console.log('Signal',op,res.status(),op==='open'?(data.host?'host':'guest'):'');
   });
+  // Only structured WebRTC state enums. No peer addresses, SDP or invite.
+  await page.exposeFunction('rtcState',(event,value)=>console.log(event,value));
+  await page.addInitScript(()=>{
+    const note=window.rtcState;
+    const channel=dc=>{
+      for(const e of ['open','close','error'])dc.addEventListener(e,()=>note('channel',e));
+    };
+    window.RTCPeerConnection=class extends window.RTCPeerConnection{
+      constructor(config) {
+        super(config);
+        this.addEventListener('iceconnectionstatechange',()=>note('ice',this.iceConnectionState));
+        this.addEventListener('connectionstatechange',()=>note('rtc',this.connectionState));
+        this.addEventListener('icecandidateerror',e=>note('ice error',e.errorCode));
+        this.addEventListener('icecandidate',e=>{
+          if(e.candidate?.type==='relay')note('relay',e.candidate.relayProtocol);
+        });
+        this.addEventListener('datachannel',e=>channel(e.channel));
+      }
+      createDataChannel(...args){
+        const dc=super.createDataChannel(...args);
+        channel(dc);
+        return dc;
+      }
+    };
+  });
   stage='site';
   await page.goto(origin+'/#'+secret);
   await page.locator('#nick').fill(id);
   const opening=page.waitForResponse(res=>res.url()===origin+'/signal' &&
     res.request().postDataJSON()?.op==='open');
   await page.locator('#host').click();
-  const {turn}=await (await opening).json();
+  const {turn,host}=await (await opening).json();
   if(!turn || turn.community)throw Error('test must force TURN');
   stage='remote participant';
   await page.locator('#people button').filter({hasText:other}).waitFor();
@@ -73,7 +106,14 @@ try {
   stage='remote acknowledgement';
   await send('done-'+id);
   await see('done-'+other);
-  await page.waitForTimeout(2000);
+  // The host must continue forwarding until the guest sees both final messages.
+  stage='guest receipt';
+  if(host) {
+    await see('ack-guest');
+    await page.locator('#people button').filter({hasText:other}).waitFor({state:'detached',timeout:30000});
+  } else {
+    await send('ack-guest');
+  }
   console.log('Verified bidirectional public chat, encrypted whisper, and avatar.');
 } catch {
   console.error('Browser check failed at:',stage);
