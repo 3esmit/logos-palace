@@ -2,6 +2,7 @@ name: Basecamp desktop
 
 on:
   push:
+    paths-ignore: ['direct/**', 'desktop/**', '.github/workflows/palace-network.yml', '.github/workflows/direct-desktop.yml']
   pull_request:
   workflow_dispatch:
 
@@ -10,7 +11,7 @@ permissions:
 
 concurrency:
   group: desktop-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   desktop:

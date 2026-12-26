@@ -38,7 +38,8 @@ try {
   console.log('Selected route: TURN');
   async function send(message){
     await page.fill('#text',message);
-    await page.press('#text','Enter');
+    await page.click('#chat button');
+    await see(message,message.startsWith('private-'));
   }
   async function see(text,priv=false){
     await page.locator(priv?'#log .private':'#log .line:not(.private)').filter({hasText:text}).first().waitFor();
@@ -46,17 +47,22 @@ try {
   stage='public message';
   await send('hello-'+id);
   await see('hello-'+other);
+  console.log('Public round trip verified');
   stage='private message';
   await page.locator('#people button').filter({hasText:other}).click();
   await send('private-'+id);
   await see('private-'+other,true);
   if(await page.locator('#log .line:not(.private)').filter({hasText:'private-'}).count())throw Error('private text in public log');
+  console.log('Private round trip verified');
   await page.click('#target');
   stage='avatar update';
   await page.click('#avatar');
   await page.selectOption('#hat','👑');
   await page.click('#wear');
+  await page.locator('#look').waitFor({state:'hidden'});
+  await page.locator('.actor').filter({hasText:id}).filter({hasText:'👑'}).waitFor();
   await page.locator('.actor').filter({hasText:other}).filter({hasText:'👑'}).waitFor();
+  console.log('Both avatar changes verified');
   stage='remote acknowledgement';
   await send('done-'+id);
   await see('done-'+other);
