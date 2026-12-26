@@ -6,7 +6,15 @@ Logos Palace is an experimental, room-first social space for [Logos Basecamp](ht
 
 People meet through a locally run Basecamp application. Live presence and conversation travel over Logos Delivery. Room backgrounds, props, scripts, and catalogs are published through Logos Storage. Durable identity, permissions, moderation, and shared state are handled by a Palace program on Logos Execution Zone (LEZ). Palace itself has no application-owned backend.
 
-The current release is an **x86_64 Linux productization pre-alpha**. It is an experiment in architecture and community software, not a production social network.
+## Get started
+
+**[Tutorial em português](TUTORIAL.md)** · **[Desktop downloads](https://github.com/3esmit/logos-palace/releases)**
+
+Open a Palace Direto invitation in your browser or paste it into the desktop app on Windows x64, Linux x64 or macOS. The first participant hosts the session and needs to keep the window open. The [tutorial](TUTORIAL.md) walks through private chat, avatars, rooms and a working portal script.
+
+For the native Logos Basecamp experience, use the Linux x64 or Apple Silicon Mac bundle and follow its included installation guide. The native network uses Delivery, Storage and LEZ. Within Basecamp, the Palace Direto option opens a hosted invitation in your browser.
+
+### Earlier Linux pre-alpha
 
 Download [v0.2.0-pre-alpha.1](https://github.com/3esmit/logos-palace/releases/tag/v0.2.0-pre-alpha.1) or its [x86_64 Linux archive](https://github.com/3esmit/logos-palace/releases/download/v0.2.0-pre-alpha.1/logos-palace-0.2.0-pre-alpha.1-x86_64-linux.tar.gz). Verify its SHA-256 against the checksum sidecar attached to that release.
 
@@ -148,9 +156,9 @@ For the end-to-end product story and validation plan, read
 
 ## Current status
 
-**Published productization pre-alpha - Linux `x86_64` - tag `v0.2.0-pre-alpha.1`**
+**Native Basecamp compatibility baseline**
 
-This release is built on Basecamp `0.2.4-alpha.1`, with `palace_core` and
+The native packages are built on Basecamp `0.2.4-alpha.1`, with `palace_core` and
 `logos_palace_ui` at `0.2.0`. The Palace VM remains at `0.1.0`; all required
 platform packages are installed from the 3esmit release catalog.
 
