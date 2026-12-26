@@ -49,14 +49,17 @@ jobs:
             'key='+key.toString('hex')+'\ndigest='+digest+'\n');
           JS
   pair:
-    name: 'Browser pair ${{ matrix.os }} · ${{ needs.session.outputs.digest }}'
+    name: 'Palace browser ${{ matrix.os }} · ${{ needs.session.outputs.digest }}'
     needs: session
     runs-on: ${{ matrix.os }}
     timeout-minutes: 13
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        include:
+          - { os: ubuntu-24.04, nick: Ravi }
+          - { os: windows-2025, nick: Luna }
+          - { os: ubuntu-22.04, nick: Sol }
     defaults:
       run:
         working-directory: direct/ci
@@ -71,4 +74,5 @@ jobs:
       - run: npx --no-install playwright install chromium
       - run: node pair.mjs
         env:
+          PALACE_NICK: ${{ matrix.nick }}
           PAIR_TOKEN: ${{ needs.session.outputs.key }}

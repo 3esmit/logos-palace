@@ -1,11 +1,12 @@
-// Two fresh browsers on different runners. The temporary fragment is passed
+// Fresh browsers on different runners. The temporary fragment passed
 // between jobs is disposable. Never run this with a real invitation.
 import {createHash,randomBytes} from 'node:crypto';
 import {chromium} from 'playwright';
 const secret=process.env.PAIR_TOKEN;
 if (!/^[0-9a-f]{64}$/.test(secret)) throw Error('Missing temporary test key');
-const id=process.platform!=='linux'?'Luna':'Ravi';
-const other=id==='Luna'?'Ravi':'Luna';
+const id=process.env.PALACE_NICK;
+const names=['Luna','Ravi','Sol'];
+if(!names.includes(id))throw Error('Missing browser name');
 const origin='https://palace-direto.adoredknoll5.chatgpt.site';
 const browser=await chromium.launch();
 const page=await browser.newPage();
@@ -71,8 +72,14 @@ try {
   await page.locator('#host').click();
   const {turn,host}=await (await opening).json();
   if(!turn || turn.community)throw Error('test must force TURN');
-  stage='remote participant';
-  await page.locator('#people button').filter({hasText:other}).waitFor();
+  stage='remote participants';
+  const person=name=>page.locator('#people button').filter({hasText:name});
+  for (const name of names)await person(name).waitFor();
+  // The room lists the operator first, followed by guests in arrival order.
+  const first=await page.locator('#people button').first().textContent();
+  const operator=names.find(name=>first.includes(name));
+  if(!operator || host!==(operator===id))throw Error('Unexpected operator');
+  const guests=names.filter(name=>name!==operator);
   stage='selected TURN route';
   await page.locator('#via').filter({hasText:'TURN'}).waitFor();
   console.log('Selected route: TURN');
@@ -84,37 +91,67 @@ try {
   async function see(text,priv=false){
     await page.locator(priv?'#log .private':'#log .line:not(.private)').filter({hasText:text}).first().waitFor();
   }
+  async function barrier(prefix){
+    await send(prefix+id);
+    for(const name of names)await see(prefix+name);
+  }
   stage='public message';
-  await send('hello-'+id);
-  await see('hello-'+other);
+  await barrier('hello-');
   console.log('Public round trip verified');
   stage='private message';
-  await page.locator('#people button').filter({hasText:other}).click();
-  await send('private-'+id);
-  await see('private-'+other,true);
+  if(!host) {
+    const other=guests.find(name=>name!==id);
+    await person(other).click();
+    await send('private-'+id);
+    await see('private-'+other,true);
+    await page.click('#target');
+  }
+  await barrier('received-');
   if(await page.locator('#log .line:not(.private)').filter({hasText:'private-'}).count())throw Error('private text in public log');
-  console.log('Private round trip verified');
-  await page.click('#target');
+  if(host && await page.locator('#log .private').count())throw Error('guest whisper visible to operator');
+  console.log(host?'Private exchange hidden from operator':'Private round trip verified');
   stage='avatar update';
   await page.click('#avatar');
   await page.selectOption('#hat','👑');
+  await page.selectOption('#glasses','👓');
   await page.click('#wear');
   await page.locator('#look').waitFor({state:'hidden'});
-  await page.locator('.actor').filter({hasText:id}).filter({hasText:'👑'}).waitFor();
-  await page.locator('.actor').filter({hasText:other}).filter({hasText:'👑'}).waitFor();
-  console.log('Both avatar changes verified');
+  for (const name of names)
+    await page.locator('.actor').filter({hasText:name}).filter({hasText:'👓'}).filter({hasText:'👑'}).waitFor();
+  console.log('All three avatar changes verified');
+  await barrier('ready-');
+  stage='guest-created room';
+  await page.click('#rooms');
+  if(id===guests[0]) {
+    await page.click('#create');
+    await page.fill('#roomName','Varanda');
+    await page.selectOption('#theme','jardim');
+    await page.click('#save');
+    await page.locator('#settings').waitFor({state:'hidden'});
+    stage='room script';
+    await page.click('#manage');
+    await page.fill('#roomName','Varanda Azul');
+    await page.fill('#script','entrada => Bem-vindo, {nome}!');
+    await page.click('#save');
+    await page.locator('#settings').waitFor({state:'hidden'});
+  } else {
+    await page.locator('#directory button').filter({hasText:'Varanda Azul'}).click();
+    await page.locator('#list').waitFor({state:'hidden'});
+    await page.locator('#log').filter({hasText:'Bem-vindo, '+id+'!'}).waitFor();
+  }
+  await page.locator('#title').filter({hasText:'Varanda Azul'}).waitFor();
+  for(const name of names)await person(name).waitFor();
+  console.log('Guest-owned room and script verified');
   stage='remote acknowledgement';
-  await send('done-'+id);
-  await see('done-'+other);
-  // The host must continue forwarding until the guest sees both final messages.
+  await barrier('done-');
   stage='guest receipt';
   if(host) {
-    await see('ack-guest');
-    await page.locator('#people button').filter({hasText:other}).waitFor({state:'detached',timeout:30000});
+    for(const name of guests) await see('ack-'+name);
+    for(const name of guests) await person(name).waitFor({state:'detached',timeout:30000});
   } else {
-    await send('ack-guest');
+    await send('ack-'+id);
   }
-  console.log('Verified bidirectional public chat, encrypted whisper, and avatar.');
+  console.log('Verified bidirectional public chat, encrypted whisper, avatars and room.');
 } catch {
   console.error('Browser check failed at:',stage);
   const state=await page.evaluate(()=>({
