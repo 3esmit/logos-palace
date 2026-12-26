@@ -81,7 +81,10 @@ try {
   if(!operator || host!==(operator===id))throw Error('Unexpected operator');
   const guests=names.filter(name=>name!==operator);
   stage='selected TURN route';
-  await page.locator('#via').filter({hasText:'TURN'}).waitFor();
+  // Every participant must use a TURN candidate. An HTTPS-only network
+  // cannot accidentally satisfy the relay test through the emergency path.
+  const expected=host?/^2 via TURN$/i:/^via TURN$/i;
+  await page.locator('#via').filter({hasText:expected}).waitFor();
   console.log('Selected route: TURN');
   async function send(message){
     await page.fill('#text',message);
